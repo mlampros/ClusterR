@@ -2236,9 +2236,38 @@ namespace clustR {
 
         arma::mat inv_tmp;
 
+        arma::mat cov_mat = arma::cov(cov_data);
+
+        if (cov_data.n_rows > cov_data.n_cols && !cov_mat.is_empty() && cov_mat.is_finite()) {
+
+          // arma::inv() does not always throw for a numerically singular matrix, it can also return a meaningless inverse. The check uses
+          // the correlations, so that it does not depend on the scale of the columns
+
+          const double min_rcond = 1.0e-14;
+
+          arma::vec scale_cols = arma::sqrt(cov_mat.diag());
+
+          scale_cols.replace(0.0, 1.0);
+
+          arma::mat scale_mat = scale_cols * scale_cols.t();
+
+          arma::mat cor_mat = cov_mat / scale_mat;
+
+          if (arma::rcond(cor_mat) < min_rcond) {
+
+            Rcpp::warning("the input matrix seems singular. The Moore-Penrose pseudo-inverse of the covariance matrix will be calculated");
+
+            inv_tmp = arma::pinv(cor_mat, cor_mat.n_cols * min_rcond * arma::norm(cor_mat, 2));       // the smallest singular value is at most n_cols * rcond * norm, so it is always dropped
+
+            inv_tmp /= scale_mat;                                                                      // the same distances as the pseudo-inverse of the covariance, because the differences of the rows are in its column space
+
+            return inv_tmp;
+          }
+        }
+
         try {
 
-          inv_tmp = arma::inv(arma::cov(cov_data));
+          inv_tmp = arma::inv(cov_mat);
         }
 
         catch(...) {
@@ -2248,7 +2277,7 @@ namespace clustR {
 
         if (inv_tmp.empty()) {
 
-          inv_tmp = arma::pinv(arma::cov(cov_data));
+          inv_tmp = arma::pinv(cov_mat);
         }
 
         return inv_tmp;
@@ -2328,7 +2357,7 @@ namespace clustR {
 
         arma::mat data_transf;
 
-        bool use_transf = (method == "mahalanobis") && (ITERS > 1) && (COLS > 0) && mahalanobis_transform(data, cov_mat, data_transf);
+        bool use_transf = (method == "mahalanobis") && (ITERS > COLS + 1) && (COLS > 0) && mahalanobis_transform(data, cov_mat, data_transf);       // fewer rows: the inverse can be invalid, or all distances are equal and rounding decides, then the distance per pair of rows is used as in dissim_MEDOIDS()
 
         arma::mat& data_dist = use_transf ? data_transf : data;
 

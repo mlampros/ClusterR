@@ -5,7 +5,8 @@
   * the distances were wrong if the data had missing values and more than 16 columns
   * two rows without a shared observed column now have the distance `NaN` for every method. Before, `euclidean` and `manhattan` returned 0 and `chebyshev` ended the R session
 * The `canberra` and `jaccard_coefficient` distances no longer count columns where both values are 0 as a difference, so identical rows have a distance of 0. Results can change, also in the k-medoids functions that use these distances.
-* The `mahalanobis` distance of the `distance_matrix()` and `Cluster_Medoids()` functions is faster. The results are the same except for rounding.
+* The `mahalanobis` distance of the `distance_matrix()` and `Cluster_Medoids()` functions is faster. The results are the same except for rounding, unless the covariance is numerically singular (next entry).
+* I fixed the `mahalanobis` distance of `distance_matrix()` and the k-medoids functions for data with more rows than columns and a numerically singular covariance, for example if one column is the sum of two others. Before, the inverse of the covariance could be invalid, so the distances were wrong. The pseudo-inverse is now used, with a warning. Results can change.
 * I fixed the probabilities and labels of `predict_GMM()` and of the `predict()` method for `GMMCluster` objects. Results can change:
   * a small constant was added to the densities, so the probabilities were too similar for data with many columns, and points far from all components always received the label 1. Probabilities and labels now follow from the weights and the returned log-likelihoods
   * models with many columns and small (or large) variances no longer stop with an error about the determinant, or return infinite log-likelihoods

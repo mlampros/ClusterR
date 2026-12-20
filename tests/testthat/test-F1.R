@@ -250,6 +250,96 @@ testthat::test_that("mahalanobis equals stats::mahalanobis()", {
 })
 
 
+mahal_ref = function(m) unname(sqrt(pmax(apply(m, 1, function(r) mahalanobis(m, r, solve(cov(m)), inverted = TRUE)), 0)))
+
+
+testthat::test_that("mahalanobis distances of linearly dependent columns equal those of the independent columns, and predict() gives the fitted labels", {
+
+  # x has linearly dependent columns, and m a subset (or a rescaled version) of them with the same distances
+
+  dependent = list(
+    sum = function(a, b) list(x = cbind(a, b, a + b), m = cbind(a, b)),
+    offset = function(a, b) list(x = cbind(a + 1e4, b - 1e3, a + b + 9e3), m = cbind(a, b)),
+    scales = function(a, b) list(x = cbind(1e-4 * a, 1e6 * b, a + b), m = cbind(a, b)),
+    one_hot = function(a, b) { g = outer(rep(1:3, length.out = length(a)), 1:3, "==") + 0; list(x = cbind(g, a), m = cbind(g[, 1:2], a)) })
+
+  for (nam in names(dependent)) {
+
+    for (s in 1:10) {
+
+      set.seed(s)
+      d = dependent[[nam]](rnorm(50), rnorm(50))
+      x = unname(d$x)
+      x_copy = x + 0
+
+      testthat::expect_warning(res <- dm(x, "mahalanobis"), "singular")
+      testthat::expect_equal(res, mahal_ref(d$m), tolerance = 1e-6, info = paste(nam, s))
+      testthat::expect_identical(suppressWarnings(dm(x, "mahalanobis", 4)), res, info = paste(nam, s))
+      testthat::expect_identical(x, x_copy, info = paste(nam, s))          # the input is not changed
+
+      fit = suppressWarnings(Cluster_Medoids(x, 4, "mahalanobis"))
+      testthat::expect_equal(suppressWarnings(predict(fit, x)), fit$clusters, info = paste(nam, s))
+    }
+  }
+})
+
+
+testthat::test_that("a column that is almost a copy is used above the limit of the reciprocal condition number and dropped below it", {
+
+  # two columns with the correlation r = (1 - h) / (1 + h) have the reciprocal condition number (1 - r) / (1 + r) = h. Here h = noise^2
+
+  set.seed(7)
+  z = scale(qr.Q(qr(cbind(1, matrix(rnorm(80), 40))))[, -1])                # two uncorrelated columns with variance 1
+  limit = 1e-14
+
+  for (ratio in c(0.25, 0.5, 2, 4, 1e4, 1e8)) {
+
+    x = cbind(z[, 1] + sqrt(ratio * limit) * z[, 2], z[, 1] - sqrt(ratio * limit) * z[, 2])
+    used = ratio > 1
+    testthat::expect_warning(res <- dm(x, "mahalanobis"), if (used) NA else "singular", info = paste(ratio))
+    testthat::expect_equal(res, if (used) mahal_ref(z) else mahal_ref(z[, 1, drop = FALSE]), tolerance = 0.1, info = paste(ratio))
+
+    fit = suppressWarnings(Cluster_Medoids(x, 3, "mahalanobis"))
+    testthat::expect_equal(suppressWarnings(predict(fit, x)), fit$clusters, info = paste(ratio))
+  }
+
+  # at the limit rounding decides, but the result is one of the two and the warning says which one
+
+  x = cbind(z[, 1] + sqrt(limit) * z[, 2], z[, 1] - sqrt(limit) * z[, 2])
+  dropped = FALSE
+  res = withCallingHandlers(dm(x, "mahalanobis"), warning = function(w) { dropped <<- TRUE; invokeRestart("muffleWarning") })
+  testthat::expect_equal(res, if (dropped) mahal_ref(z[, 1, drop = FALSE]) else mahal_ref(z), tolerance = 0.1)
+})
+
+
+testthat::test_that("mahalanobis distances with few rows equal the reference if there are more rows than columns", {
+
+  for (cols in c(1, 3, 8)) {
+
+    for (rows in cols + 1:3) {
+
+      set.seed(cols + rows)
+      m = matrix(rnorm(rows * cols), rows)
+      testthat::expect_equal(dm(m, "mahalanobis"), mahal_ref(m), tolerance = 1e-6, info = paste(rows, cols))
+
+      # with one row more than columns all distances are equal, so any difference between the two calculations would change the labels
+
+      if (cols > 1) {
+
+        fit = Cluster_Medoids(m, 3, "mahalanobis")
+        testthat::expect_equal(predict(fit, m), fit$clusters, info = paste(rows, cols))
+      }
+    }
+
+    # as many rows as columns or fewer: only the shape is defined
+
+    res = suppressWarnings(dm(matrix(rnorm(cols^2), cols), "mahalanobis"))
+    testthat::expect_identical(dim(res), c(as.integer(cols), as.integer(cols)))
+    testthat::expect_identical(diag(res), rep(0, cols))
+  }
+})
+
+
 testthat::test_that("mahalanobis is not much slower than euclidean", {
 
   testthat::skip_on_cran()
