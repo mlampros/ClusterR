@@ -273,8 +273,6 @@ tryCatch_optimal_clust_GMM <- function(data, max_clusters, dist_mode, seed_mode,
 #'
 #' When \emph{full_covariance_matrices} is TRUE, the AIC/BIC values will be different from when it is FALSE because full covariance matrices have more free parameters (k*(d + d*(d+1)/2)) compared to diagonal covariance matrices (k*2*d), where k is the number of clusters and d is the number of dimensions.
 #'
-#' @importFrom grDevices dev.cur
-#' @importFrom grDevices dev.off
 #' @importFrom graphics plot
 #' @importFrom graphics axis
 #' @importFrom graphics abline
@@ -363,10 +361,6 @@ Optimal_Clusters_GMM = function(data,
   }
   else {
     if (plot_data) {
-      if (grDevices::dev.cur() != 1) {
-        grDevices::dev.off()                          # reset par()
-      }
-
       vec_out = as.vector(gmm)
       tmp_VAL = as.vector(stats::na.omit(vec_out))
 
@@ -1691,11 +1685,6 @@ Optimal_Clusters_Medoids = function(data, max_clusters, distance_metric, criteri
 
   if (plot_clusters) {
 
-    if (grDevices::dev.cur() != 1) {
-
-      grDevices::dev.off()                          # reset par()
-    }
-
     if (criterion == "dissimilarity") {
 
       tmp_dis = rep(NA, max_clusters)
@@ -1883,24 +1872,23 @@ Silhouette_Dissimilarity_Plot = function(evaluation_object, silhouette = TRUE) {
 
   if (!is.logical(silhouette)) stop('silhouette should be either TRUE or FALSE')
 
-  # default graphics parameter setting
-
-  if (grDevices::dev.cur() != 1) {
-
-    grDevices::dev.off()                          # reset par()
-  }
-
   success_plot_flag = rep(FALSE, length(evaluation_object$list_intra_dissm))
 
   len_object = length(evaluation_object$list_intra_dissm)
 
-  op <- graphics::par(mfrow = c(len_object, 1),
+  # graphics parameter setting, the parameters of the user are restored at the end ('mfrow' comes first because it also sets 'cex' and 'mex')
 
-                      oma = c(2,2,2.5,2) + 0.1,
+  op <- graphics::par(c("mfrow", "cex", "mex", "oma", "mar", "mgp"))
 
-                      mar = c(2,2,2,2) + 0.1,
+  on.exit(graphics::par(op), add = TRUE)
 
-                      mgp = c(2.0, 1.0, 0.0))
+  graphics::par(mfrow = c(len_object, 1),
+
+                oma = c(2,2,2.5,2) + 0.1,
+
+                mar = c(2,2,2,2) + 0.1,
+
+                mgp = c(2.0, 1.0, 0.0))
 
 
   # adjust y-axis using the max. number of the cluster obs.
@@ -2100,11 +2088,6 @@ Silhouette_Dissimilarity_Plot = function(evaluation_object, silhouette = TRUE) {
 
 
 plot_2d = function(data, clusters, centroids_medoids) {
-
-  if (grDevices::dev.cur() != 1) {
-
-    grDevices::dev.off()                          # reset par()
-  }
 
   if ('data.frame' %in% class(data)) data = as.matrix(data)
   if ('data.frame' %in% class(centroids_medoids)) centroids_medoids = as.matrix(centroids_medoids)

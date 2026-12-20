@@ -41,6 +41,8 @@
   * similarities of `-Inf` work with the default `nonoise`. Before, the added noise could turn them into `NaN`, and no clusters were found
   * a list of (i, j, similarity) triplets can be incomplete, as the help page describes. The number of data points is the largest index plus 1 (or the length of `p`), and `clusters_vectorized` has one value per data point. The indices start from 0, which is now documented, and other indices give a clear error
   * the lower limit of `AP_preferenceRange()` with `method = "bound"` could be too high, because one data point was left out of the calculation. It is also no longer `NaN` if only one data point has no similarities to the others
+* The `Optimal_Clusters_GMM()` function now uses the `var_floor` parameter. Before, it always used the default value `1e-10`. Results can change if `var_floor` is not the default.
+* The functions `Optimal_Clusters_GMM()`, `Optimal_Clusters_Medoids()`, `Silhouette_Dissimilarity_Plot()` and `plot_2d()` no longer close the open graphics device, so their plots can be added to an open `pdf()` file. `Silhouette_Dissimilarity_Plot()` restores the graphical parameters after plotting.
 
 
 ## ClusterR 1.3.7
