@@ -123,8 +123,9 @@ testthat::test_that("a dissimilarity matrix with rounding errors in the diagonal
 
   set.seed(3)
   d = full_dist(two_groups(12, 3))
+  d = d / max(d)                                                                 # the largest value is 1, so 1e-6 is exactly the limit
 
-  for (rel in c(0, 1e-16, 1e-8, 0.99e-6)) {
+  for (rel in c(0, 1e-16, 1e-8, 0.99e-6, 1e-6)) {
     e = d
     diag(e) = rel * max(d)
     fit = Cluster_Medoids(e, 2)
@@ -141,6 +142,25 @@ testthat::test_that("a dissimilarity matrix with rounding errors in the diagonal
   diag(e) = 1e-10
   e[1, 2] = e[1, 2] + 1
   testthat::expect_equal(Cluster_Medoids(e, 2)$dissimilarity_matrix, full_dist(e))
+})
+
+
+testthat::test_that("with a diagonal that is not 0, a dissimilarity matrix can differ from its transpose only by rounding errors", {
+
+  d = 1e5 * rbind(c(0, 6, 2, 2), c(6, 0, 1, 1), c(2, 1, 0, 3), c(2, 1, 3, 0))    # the largest row sum is 1e6, so a difference of 1 is exactly the limit
+  d[4, 4] = 0.1
+
+  for (differ in c(0, 0.5, 1)) {
+    e = d
+    e[4, 3] = e[4, 3] + differ
+    testthat::expect_identical(Cluster_Medoids(e, 2)$dissimilarity_matrix, e, info = paste(differ))
+  }
+
+  for (differ in c(1.5, 100)) {                                                  # larger differences are data
+    e = d
+    e[4, 3] = e[4, 3] + differ
+    testthat::expect_equal(Cluster_Medoids(e, 2)$dissimilarity_matrix, full_dist(e), info = paste(differ))
+  }
 })
 
 
