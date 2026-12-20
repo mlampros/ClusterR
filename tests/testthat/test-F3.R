@@ -229,7 +229,7 @@ testthat::test_that("data that is not square does not end R if its diagonal sums
 
   res = run_in_new_r("set.seed(1); B <- matrix(rbinom(200, 1, 0.3), 40); B[cbind(1:5, 1:5)] <- 0; B[6:40, 1] <- 1;
                       f <- function(x) Cluster_Medoids(x, 2, 'jaccard_coefficient')[c('medoid_indices', 'best_dissimilarity', 'clusters')];
-                      list(f(B), f(unname(as.matrix(stats::dist(B, 'binary')))))")
+                      list(f(B), f(distance_matrix(B, 'jaccard_coefficient', upper = TRUE, diagonal = TRUE)))")
 
   testthat::expect_identical(res$status, 0L)
   testthat::expect_equal(res$value[[1]], res$value[[2]])
