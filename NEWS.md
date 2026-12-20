@@ -25,6 +25,10 @@
   * the `clustering_stats` of `Clara_Medoids()` number the clusters from 1, as the labels do. Before, they started from 2
   * results with one cluster and the output of `predict_Medoids()` can be printed
   * the fitted objects include the new elements `minkowski_p` and `inv_cov`
+* I fixed the starting centroids of `KMeans_rcpp()`, `MiniBatchKmeans()` and `Optimal_Clusters_KMeans()`. Results can change:
+  * the `kmeans++` initializer did not use the first random row as a centroid and avoided the rows close to it, so it often missed well separated groups. If the data has fewer distinct rows than clusters, every starting centroid is now a row of the data. Before, it could be a row of zeros
+  * the `quantile_init` initializer cut the distances to whole numbers, and differences of opposite sign canceled out. Data between 0 and 1, or rows with the same sum, gave duplicated centroids or an error
+* A cluster of `KMeans_rcpp()` without observations now keeps its previous centroid. Before, the centroid was `NaN`, the algorithm always ran for `max_iters` iterations and fuzzy predictions were `NaN`.
 
 
 ## ClusterR 1.3.7

@@ -254,6 +254,46 @@ namespace clustR {
 
 
 
+      // index of the next kmeans++ centroid: a row is drawn with a probability proportional to 'dist' (the squared distance to its nearest centroid)
+      // if no row has a positive distance (fewer distinct rows than centroids) it draws a row that is not used yet, or any row if all are used
+      //
+
+      int kmeans_pp_draw(const arma::rowvec& dist, const arma::uvec& used) {
+
+        arma::rowvec cum_sum = arma::cumsum(dist);
+        double total = cum_sum(cum_sum.n_elem - 1);
+        double r = arma::randu<double>();
+
+        if (total > 0.0 && std::isfinite(total)) {
+
+          int last = 0;
+
+          for (unsigned int j = 0; j < cum_sum.n_elem; j++) {
+
+            if (dist(j) > 0.0) {                                                                 // a row with a distance of 0 equals a centroid
+              last = j;
+              if (cum_sum(j) > r * total) {
+                break;
+              }
+            }
+          }
+
+          return last;
+        }
+
+        arma::uvec candidates = arma::find(used == 0);
+
+        if (candidates.n_elem == 0) {
+          candidates = arma::regspace<arma::uvec>(0, used.n_elem - 1);
+        }
+
+        arma::uword pos = static_cast<arma::uword>(r * candidates.n_elem);
+
+        return candidates(std::min<arma::uword>(pos, candidates.n_elem - 1));
+      }
+
+
+
       // kmeans++ algorithm to build initialization-centroids [ it works for 1:data.n_row-2 ]
       //
       // http://stackoverflow.com/questions/5466323/how-exactly-does-k-means-work
@@ -267,14 +307,21 @@ namespace clustR {
         centroid_data.fill(arma::datum::inf);                                                    // initialize a vector of Inf [ max. values ]
         arma::mat centroids(clusters, data.n_cols);                                              // save the end-centroids
         arma::mat medoids_vec(1, clusters);                                                      // in case of medoids
+        arma::uvec used(data.n_rows, arma::fill::zeros);                                         // 1 if the row is already a centroid
         arma::rowvec first = sample_vec(1, 0, data.n_rows - 1, false);                           // choose the first observation at random
-        arma::vec i_out = arma::regspace(0, data.n_rows - 1);
 
-        int idx = first(0);                                                                      // update idx in every iteration [ see line 'idx = j' line ]
+        int idx = first(0);                                                                      // the first observation is the first centroid
 
         for (int clust = 0; clust < clusters; clust++) {
 
+          if (clust > 0) {
+            idx = kmeans_pp_draw(centroid_data, used);                                           // the next centroids depend on the distance to the nearest centroid
+          }
+
+          used(idx) = 1;
+          medoids_vec(0, clust) = idx;                                                           // the output 'medoids' are the row-data-indices of the centroids
           arma::rowvec choose_row = data.row(idx);
+          centroids.row(clust) = choose_row;                                                     // add the centroids
           arma::rowvec tmp_dist(data.n_rows);
 
           for (unsigned int i = 0; i < data.n_rows; i++) {                                       // iterate over the data-rows and calculate the distance between centroid and data
@@ -285,42 +332,6 @@ namespace clustR {
           }
 
           centroid_data = tmp_dist;                                                              // at every iteration I overwrite the 'centroid_data' with the 'tmp_dist' values
-          arma::rowvec prob = tmp_dist / arma::sum(tmp_dist);
-          arma::rowvec cum_sum = arma::cumsum(prob);                                             // calculate the cumulative probability
-          // cum_sum = arma::unique(cum_sum);                                                    // in my previous code version of the 'kmeans_pp_init()' function I continued with the unique values, however this can reduce the size and give an error in the next lines (I expect it to be the same size as the 'i_out_subs' vector). It doesn't make any difference because I iterate over the 'cum_sum_subs' vector and see if '(cum_sum_subs(j) > r)', thus duplicated values will be just skipped
-          arma::rowvec rr = arma::conv_to< arma::rowvec >::from(arma::randu(cum_sum.n_elem));
-
-          double r = rr(0);                                                                      // pick a random value using the randu() function of armadillo
-
-          arma::vec i_out_subs(i_out);
-          arma::vec cum_sum_subs(cum_sum.n_elem);
-
-          for (unsigned int k = 0; k < cum_sum.n_elem; k++) {
-            cum_sum_subs(k) = cum_sum(k);
-          }
-
-          arma::mat data_subs(data);
-
-          if (clust > 0) {
-
-            arma::uvec subs_idx = arma::conv_to< arma::uvec >::from(medoids_vec.row(0));           // use the medoids to subset the cum_sum and the data before picking a new centroid
-            subs_idx = subs_idx.subvec(0, clust);                                                  // keep until the current iterations centroid-index
-            i_out_subs.shed_rows(subs_idx);
-            cum_sum_subs.shed_rows(subs_idx);
-            data_subs.shed_rows(subs_idx);
-          }
-
-          for (unsigned int j = 0; j < cum_sum_subs.n_elem; j++) {
-
-            if (cum_sum_subs(j) > r) {
-
-              idx = i_out_subs(j);                                                                    // update (overwrite) the 'idx'
-              centroids.row(clust) = arma::conv_to< arma::rowvec >::from(data_subs.row(j));           // add the centroids
-              medoids_vec.col(clust) = i_out_subs(j);                                                 // the output 'medoids' are also the output row-data-indices  [ they return the index of the centroids ]
-
-              break;
-            }
-          }
         }
 
         if (medoids) {
@@ -424,7 +435,12 @@ namespace clustR {
 
       Rcpp::NumericVector quantile_value(arma::rowvec x, int clusters) {
 
-        arma::vec IDX = arma::regspace<arma::vec>(0.0, arma::max(x) / (clusters - 1), 1.0);
+        arma::vec IDX(clusters, arma::fill::zeros);              // equally spaced probabilities from 0 to 1, one for each cluster
+
+        for (int k = 1; k < clusters; k++) {
+          IDX(k) = static_cast<double>(k) / (clusters - 1);
+        }
+
         Rcpp::Environment stats("package:stats");
         Rcpp::Function quantile = stats["quantile"];
         Rcpp::NumericVector ans(IDX.n_elem);
@@ -473,8 +489,7 @@ namespace clustR {
 
         for (int i = 0; i < sample_rows; i++) {
 
-          int tmp_val = floorf(std::abs(arma::accu(data.row(tmp_idx(0)) - data.row(tmp_idx(i)))) * 10000000.0) / 10000000;      // use floorf with a float number
-          vec(i) = tmp_val;
+          vec(i) = arma::accu(arma::abs(data.row(tmp_idx(0)) - data.row(tmp_idx(i))));
         }
 
         Rcpp::NumericVector tmp_rcpp = Rcpp::as<Rcpp::NumericVector>(Rcpp::wrap(vec));
@@ -485,7 +500,13 @@ namespace clustR {
         arma::rowvec vec_sorted = arma::conv_to< arma::rowvec >::from(vec1(vec_sort_idx));
         arma::rowvec idx1 = arma::conv_to< arma::rowvec >::from(tmp_idx(tmp_out));
         arma::rowvec idx1_sorted = arma::conv_to< arma::rowvec >::from(idx1(vec_sort_idx));
-        arma::rowvec vec_cumsum = arma::cumsum(vec_sorted) / arma::accu(vec_sorted);
+        arma::rowvec vec_cumsum = arma::cumsum(vec_sorted);
+        double total = vec_cumsum(vec_cumsum.n_elem - 1);
+
+        if (total > 0.0) {                                            // the sum is 0 if all sampled rows are identical
+          vec_cumsum /= total;
+        }
+
         arma::rowvec quant = Rcpp::as<arma::rowvec> (quantile_value(vec_cumsum, clusters));
         arma::uvec idx_out(clusters, arma::fill::zeros);              // medoids
 
@@ -755,7 +776,12 @@ namespace clustR {
             }
 
             for (int j = 0; j < clusters; j++) {
-              new_centroids.row(j) /= arma::as_scalar(num_obs(j));
+              if (num_obs(j) > 0) {
+                new_centroids.row(j) /= arma::as_scalar(num_obs(j));
+              }
+              else {
+                new_centroids.row(j) = conv.row(j);                    // an empty cluster keeps its previous centroid
+              }
             }
 
             double tmp_norm = squared_norm(conv - new_centroids);
