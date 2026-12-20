@@ -2194,6 +2194,12 @@ entropy_formula = function(x_vec) {
 #' @details
 #' This function uses external validation methods to evaluate the clustering results
 #'
+#' The \emph{entropy} is the average entropy of the true labels within each cluster, divided by the logarithm of the number of true classes. It is between 0 (every cluster has a single class) and 1, and 0 if there is only one true class.
+#'
+#' If both vectors have a single group, or both have only groups with one member, the partitions are the same and every method returns its best value (1, or 0 for \emph{mirkin_metric}, \emph{entropy}, \emph{var_info} and \emph{nvi}). If only one of them has only groups with one member, the \emph{fowlkes_mallows_index} is not defined (NaN).
+#'
+#' In case of missing values the function raises an error.
+#'
 #' @importFrom gmp asNumeric chooseZ as.bigz
 #'
 #' @export
@@ -2218,6 +2224,8 @@ external_validation = function(true_labels, clusters, method = "adjusted_rand_in
   if (!is.vector(true_labels) || !is.numeric(true_labels)) stop('true_labels should be a numeric vector')
   if (!is.vector(clusters) || !is.numeric(clusters)) stop('clusters should be a numeric vector')
   if (length(true_labels) != length(clusters)) stop('the length of the true_labels vector should equal the length of the clusters vector')
+  if (anyNA(true_labels)) stop('the true_labels vector includes missing values')
+  if (anyNA(clusters)) stop('the clusters vector includes missing values')
   if (!method %in% c('rand_index', 'adjusted_rand_index', 'jaccard_index', 'fowlkes_mallows_index', 'mirkin_metric', 'purity', 'entropy', 'nmi', 'var_info', 'nvi'))
     stop("supported methods are 'rand_index', 'adjusted_rand_index', 'jaccard_index', 'fowlkes_mallows_index', 'mirkin_metric', 'purity', 'entropy', 'nmi', 'var_info', 'nvi'")
 
@@ -2261,11 +2269,23 @@ external_validation = function(true_labels, clusters, method = "adjusted_rand_in
 
   tn = gmp::asNumeric(gmp::chooseZ(sum(as.vector(as.matrix(conv_df))), 2)) - tp - fp - fn
 
+  # both vectors have one group, or both have only single-member groups: the partitions are the same, but the pair counts can give 0 / 0
+
+  same_partition = length(true_labels) > 0 && (all(dim(conv_df) == 1) || all(dim(conv_df) == length(true_labels)))
+
+  rand_ind = if (same_partition) 1.0 else (tp + tn) / (tp + fp + fn + tn)
+
+  jaccard_ind = if (same_partition) 1.0 else tp / (tp + fp + fn)
+
+  fowlkes_ind = if (same_partition) 1.0 else sqrt((tp / ((tp + fp))) * (tp / (tp + fn)))
+
   if (summary_stats || method == "adjusted_rand_index") {
 
     prod_comb = (tp_plus_fp * tp_plus_fn) / gmp::asNumeric(gmp::chooseZ(length(true_labels), 2))
 
     mean_comb = (tp_plus_fp + tp_plus_fn) / 2.0
+
+    adj_rand_ind = if (same_partition) 1.0 else (tp - prod_comb) / (mean_comb - prod_comb)
   }
 
   if (summary_stats || method == 'purity') {
@@ -2277,9 +2297,11 @@ external_validation = function(true_labels, clusters, method = "adjusted_rand_in
 
   if (summary_stats || method == 'entropy') {
 
-    tmp_entropy = sum(apply(conv_df, 2, function(x) entropy_formula(x)))
+    tmp_entropy = sum(apply(conv_df, 1, function(x) entropy_formula(x)))            # the rows are the clusters
 
-    res_entropy = -(1/(sum(tbl) * log2(length(unique(true_labels))))) * tmp_entropy
+    n_classes = length(unique(true_labels))
+
+    res_entropy = if (n_classes == 1) 0.0 else -(1/(sum(tbl) * log2(n_classes))) * tmp_entropy            # with one class every cluster is pure
   }
 
   if (summary_stats || method == 'nmi' || method == 'var_info' || method == 'nvi') {
@@ -2317,7 +2339,7 @@ external_validation = function(true_labels, clusters, method = "adjusted_rand_in
 
         NMI = 1.0
 
-        NVI = 1.0
+        NVI = 0.0                                                           # a distance: 0.0 is the best value
       }
 
       else {
@@ -2351,10 +2373,10 @@ external_validation = function(true_labels, clusters, method = "adjusted_rand_in
     cat('F-measure                      :', round(2.0 * ((prec * rec) / (prec + rec)), 4), '\n')
     cat('----------------------------------------', '\n')
     #cat('accuracy                      :', round(sum(Diagonal) / length(true_labels), 4), '\n')
-    cat('accuracy OR rand-index         :', round((tp + tn) / (tp + fp + fn + tn), 4), '\n')
-    cat('adjusted-rand-index            :', round((tp - prod_comb) / (mean_comb - prod_comb), 4), '\n')
-    cat('jaccard-index                  :', round(tp / (tp + fp + fn), 4), '\n')
-    cat('fowlkes-mallows-index          :', round(sqrt((tp / ((tp + fp))) * (tp / (tp + fn))), 4), '\n')
+    cat('accuracy OR rand-index         :', round(rand_ind, 4), '\n')
+    cat('adjusted-rand-index            :', round(adj_rand_ind, 4), '\n')
+    cat('jaccard-index                  :', round(jaccard_ind, 4), '\n')
+    cat('fowlkes-mallows-index          :', round(fowlkes_ind, 4), '\n')
     cat('mirkin-metric                  :', round(2.0 * (fp + fn), 4), '\n')
     cat('----------------------------------------', '\n')
   }
@@ -2365,19 +2387,19 @@ external_validation = function(true_labels, clusters, method = "adjusted_rand_in
   # }
 
   if (method == "rand_index") {                                # http://stats.stackexchange.com/questions/89030/rand-index-calculation
-    return((tp + tn) / (tp + fp + fn + tn))
+    return(rand_ind)
   }
 
   if (method == "adjusted_rand_index") {
-    return((tp - prod_comb) / (mean_comb - prod_comb))         # https://github.com/scikit-learn/scikit-learn/blob/51a765a/sklearn/metrics/cluster/supervised.py#L90
+    return(adj_rand_ind)                                       # https://github.com/scikit-learn/scikit-learn/blob/51a765a/sklearn/metrics/cluster/supervised.py#L90
   }
 
   if (method == "jaccard_index") {
-    return(tp / (tp + fp + fn))                                # http://www.cs.ucsb.edu/~veronika/MAE/wagner07comparingclusterings.pdf
+    return(jaccard_ind)                                        # http://www.cs.ucsb.edu/~veronika/MAE/wagner07comparingclusterings.pdf
   }
 
   if (method == "fowlkes_mallows_index") {
-    return(sqrt((tp / ((tp + fp))) * (tp / (tp + fn))))        # https://en.wikipedia.org/wiki/Fowlkes%E2%80%93Mallows_index
+    return(fowlkes_ind)                                        # https://en.wikipedia.org/wiki/Fowlkes%E2%80%93Mallows_index
   }
 
   if (method == "mirkin_metric") {

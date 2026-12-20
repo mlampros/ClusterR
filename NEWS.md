@@ -32,6 +32,10 @@
 * I fixed two errors in the iterations of `MiniBatchKmeans()`. Results can change:
   * the number of observations per centroid is now kept over all batches, as in the referenced paper. Before, it started from 0 in every batch, so each centroid was only the mean of its observations in the last batch. A poor start (for example `initializer = "random"`) is now corrected more slowly, and a higher `num_init` helps
   * `tol` is now compared with the change of the centroids in the last iteration. Before, it was compared with the distance from the starting centroids, so the algorithm did not stop when the centroids no longer changed
+* I fixed the `external_validation()` function. Results can change:
+  * the `entropy` is now calculated within the clusters, as the measure is defined. Before, it was calculated within the true classes, so pure clusters could get a high entropy and values above 1 were possible
+  * if both vectors have a single group, or both have only groups with one member, every method returns its best value. Before, `adjusted_rand_index`, `jaccard_index` and `fowlkes_mallows_index` could be `NaN`, and `nvi` was 1 instead of 0. The `entropy` for a single true class is 0 instead of `NaN` or `Inf`
+  * missing values in the labels are now an error. Before, these observations were ignored only in a part of the calculations, so for example `adjusted_rand_index` and `purity` were wrong
 
 
 ## ClusterR 1.3.7
