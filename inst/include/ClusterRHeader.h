@@ -1679,71 +1679,35 @@ namespace clustR {
       //
       // formula for log-likelihood function : SEE "http://jonathantemplin.com/files/multivariate/mv12uga/mv12uga_section05.pdf", page 15 and 26
       //
-      // The predictions are based on centroids, covariance matrix and weights using the formulas and not on the log-likelihoods.
+      // All computations use the logarithm of the densities, because the densities and the determinants of high-dimensional data are often outside the range of a double.
+      // The 'eps' parameter is not used any more, it is kept so that existing calls of the two functions still compile.
       //
 
-      Rcpp::List predict_MGausDPDF(arma::mat data, arma::mat CENTROIDS, arma::mat COVARIANCE, arma::vec WEIGHTS, double eps = 1.0e-8) {
+      Rcpp::List predict_MGausDPDF(arma::mat data, arma::mat CENTROIDS, arma::mat COVARIANCE, arma::vec WEIGHTS, double /* eps */ = 1.0e-8) {
 
-        arma::mat gaus_mat(data.n_rows, WEIGHTS.n_elem, arma::fill::zeros);
+        arma::mat log_lik(data.n_rows, WEIGHTS.n_elem, arma::fill::zeros);
 
-        arma::mat gaus_mat_log_lik(data.n_rows, WEIGHTS.n_elem, arma::fill::zeros);
+        for (arma::uword i = 0; i < WEIGHTS.n_elem; i++) {
 
-        for (unsigned int i = 0; i < WEIGHTS.n_elem; i++) {
+          double log_determinant = 0.0;
 
-          arma::vec gaus_vec(data.n_rows, arma::fill::zeros);
+          arma::vec sq_dist(data.n_rows, arma::fill::zeros);                                           // squared mahalanobis distance of each row to the centroid
 
-          arma::vec gaus_vec_log(data.n_rows, arma::fill::zeros);
+          for (arma::uword f = 0; f < data.n_cols; f++) {
 
-          for (unsigned int j = 0; j < data.n_rows; j++) {
+            double variance = COVARIANCE(i,f);
 
-            double n = data.n_cols;
+            if (!(variance > 0.0)) { stop_covariance(i); }                                             // the negation is also true for NaN
 
-            arma::vec tmp_vec = (arma::conv_to< arma::vec >::from(data.row(j)) - arma::conv_to< arma::vec >::from(CENTROIDS.row(i)));
+            log_determinant += std::log(variance);
 
-            arma::mat tmp_cov_mt = arma::diagmat(arma::conv_to< arma::vec >::from(COVARIANCE.row(i)));
-
-            double tmp_determinant = arma::det(tmp_cov_mt);
-
-            //if (tmp_determinant <= 1.0e-8) {
-            if (tmp_determinant == 0.0) {
-
-              Rcpp::stop("the determinant is zero or approximately zero. The data might include highly correlated variables or variables with low variance");
-            }
-
-            double tmp_val = 1.0 / std::sqrt(std::pow(2.0 * arma::datum::pi, n) * tmp_determinant);               // use determinant to get a single value
-
-            double inner_likelih = 0.5 * (arma::as_scalar(tmp_vec.t() * INV_COV(arma::conv_to< arma::vec >::from(COVARIANCE.row(i))) * arma::conv_to< arma::mat >::from(tmp_vec)));
-
-            gaus_vec_log(j) = -(n / 2.0) * std::log(2.0 * arma::datum::pi) - (1.0 / 2.0) * (std::log(tmp_determinant)) - inner_likelih;
-
-            gaus_vec(j) = tmp_val * std::exp(-inner_likelih);
+            sq_dist += arma::square((data.col(f) - CENTROIDS(i,f)) / std::sqrt(variance));
           }
 
-          gaus_mat.col(i) = arma::as_scalar(WEIGHTS(i)) * gaus_vec;
-
-          gaus_mat_log_lik.col(i) = gaus_vec_log;
+          log_lik.col(i) = -0.5 * (data.n_cols * std::log(2.0 * arma::datum::pi) + log_determinant + sq_dist);
         }
 
-        arma::mat loglik1(data.n_rows, WEIGHTS.n_elem, arma::fill::zeros);
-
-        arma::rowvec loglik2(data.n_rows, arma::fill::zeros);
-
-        for (unsigned int j = 0; j < loglik1.n_rows; j++) {
-
-          arma::rowvec tmp_vec = arma::conv_to< arma::rowvec >::from(gaus_mat.row(j)) + eps;
-
-          tmp_vec /= arma::sum(tmp_vec);                                                               // normalize row-data to get probabilities
-
-          loglik1.row(j) = tmp_vec;                                                                    // assign probabilities
-
-          arma::uvec log_lik_label = arma::find(tmp_vec == arma::max(tmp_vec));
-
-          loglik2(j) = arma::as_scalar(log_lik_label(0));                                              // assign labels
-        }
-
-        return Rcpp::List::create( Rcpp::Named("Log_likelihood_raw") = gaus_mat_log_lik,
-                                   Rcpp::Named("cluster_proba") = loglik1,
-                                   Rcpp::Named("cluster_labels") = loglik2 );
+        return predict_from_log_lik(log_lik, WEIGHTS);
       }
 
 
@@ -1753,71 +1717,104 @@ namespace clustR {
       // This handles the case when GMM is fitted with full_covariance_matrices=TRUE
       //
 
-      Rcpp::List predict_MGausDPDF_full(arma::mat data, arma::mat CENTROIDS, arma::cube COVARIANCE, arma::vec WEIGHTS, double eps = 1.0e-8) {
+      Rcpp::List predict_MGausDPDF_full(arma::mat data, arma::mat CENTROIDS, arma::cube COVARIANCE, arma::vec WEIGHTS, double /* eps */ = 1.0e-8) {
 
-        arma::mat gaus_mat(data.n_rows, WEIGHTS.n_elem, arma::fill::zeros);
+        arma::mat log_lik(data.n_rows, WEIGHTS.n_elem, arma::fill::zeros);
 
-        arma::mat gaus_mat_log_lik(data.n_rows, WEIGHTS.n_elem, arma::fill::zeros);
+        for (arma::uword i = 0; i < WEIGHTS.n_elem; i++) {
 
-        for (unsigned int i = 0; i < WEIGHTS.n_elem; i++) {
+          arma::mat cov_mt = 0.5 * (COVARIANCE.slice(i) + COVARIANCE.slice(i).t());                    // remove an asymmetry due to rounding
 
-          arma::vec gaus_vec(data.n_rows, arma::fill::zeros);
+          arma::mat L, Z;
 
-          arma::vec gaus_vec_log(data.n_rows, arma::fill::zeros);
+          if (!cov_mt.is_finite() || !arma::chol(L, cov_mt, "lower")) { stop_covariance(i); }
 
-          // Extract the full covariance matrix for this Gaussian component
-          arma::mat tmp_cov_mt = COVARIANCE.slice(i);
+          double log_determinant = 2.0 * arma::accu(arma::log(L.diag()));
 
-          double tmp_determinant = arma::det(tmp_cov_mt);
+          arma::mat centered = data.t();
 
-          if (tmp_determinant == 0.0) {
+          centered.each_col() -= CENTROIDS.row(i).t();
 
-            Rcpp::stop("the determinant is zero or approximately zero. The data might include highly correlated variables or variables with low variance");
-          }
+          if (!arma::solve(Z, arma::trimatl(L), centered, arma::solve_opts::fast)) { stop_covariance(i); }
 
-          // Compute inverse of covariance matrix
-          arma::mat inv_cov_mt = arma::inv(tmp_cov_mt);
+          arma::vec sq_dist = arma::sum(arma::square(Z), 0).t();                                       // squared mahalanobis distance of each row to the centroid
 
-          for (unsigned int j = 0; j < data.n_rows; j++) {
-
-            double n = data.n_cols;
-
-            arma::vec tmp_vec = (arma::conv_to< arma::vec >::from(data.row(j)) - arma::conv_to< arma::vec >::from(CENTROIDS.row(i)));
-
-            double tmp_val = 1.0 / std::sqrt(std::pow(2.0 * arma::datum::pi, n) * tmp_determinant);
-
-            double inner_likelih = 0.5 * (arma::as_scalar(tmp_vec.t() * inv_cov_mt * tmp_vec));
-
-            gaus_vec_log(j) = -(n / 2.0) * std::log(2.0 * arma::datum::pi) - (1.0 / 2.0) * (std::log(tmp_determinant)) - inner_likelih;
-
-            gaus_vec(j) = tmp_val * std::exp(-inner_likelih);
-          }
-
-          gaus_mat.col(i) = arma::as_scalar(WEIGHTS(i)) * gaus_vec;
-
-          gaus_mat_log_lik.col(i) = gaus_vec_log;
+          log_lik.col(i) = -0.5 * (data.n_cols * std::log(2.0 * arma::datum::pi) + log_determinant + sq_dist);
         }
 
-        arma::mat loglik1(data.n_rows, WEIGHTS.n_elem, arma::fill::zeros);
+        return predict_from_log_lik(log_lik, WEIGHTS);
+      }
 
-        arma::rowvec loglik2(data.n_rows, arma::fill::zeros);
 
-        for (unsigned int j = 0; j < loglik1.n_rows; j++) {
+      // error for an invalid covariance matrix, 'i' is the (zero-based) index of the component
+      //
 
-          arma::rowvec tmp_vec = arma::conv_to< arma::rowvec >::from(gaus_mat.row(j)) + eps;
+      void stop_covariance(arma::uword i) {
 
-          tmp_vec /= arma::sum(tmp_vec);                                                               // normalize row-data to get probabilities
+        Rcpp::stop("the covariance matrix of component %d is not positive definite. The data might include highly correlated variables or variables with low variance", (int) (i + 1));
+      }
 
-          loglik1.row(j) = tmp_vec;                                                                    // assign probabilities
 
-          arma::uvec log_lik_label = arma::find(tmp_vec == arma::max(tmp_vec));
+      // probabilities and labels from the log-likelihood of each row (rows) for each component (columns). This is the softmax of 'log(weight) + log-likelihood'
+      //
 
-          loglik2(j) = arma::as_scalar(log_lik_label(0));                                              // assign labels
+      Rcpp::List predict_from_log_lik(arma::mat& log_lik, arma::vec& WEIGHTS) {
+
+        arma::uword k = WEIGHTS.n_elem;
+
+        arma::vec log_weights(k);
+
+        for (arma::uword i = 0; i < k; i++) {
+
+          if (!(WEIGHTS(i) >= 0.0) || !std::isfinite(WEIGHTS(i))) { Rcpp::stop("the weights must be finite and not negative"); }
+
+          log_weights(i) = std::log(WEIGHTS(i));                                                       // -Inf for a weight of 0, which gives a probability of 0
         }
 
-        return Rcpp::List::create( Rcpp::Named("Log_likelihood_raw") = gaus_mat_log_lik,
-                                   Rcpp::Named("cluster_proba") = loglik1,
-                                   Rcpp::Named("cluster_labels") = loglik2 );
+        arma::mat proba(log_lik.n_rows, k, arma::fill::zeros);
+
+        arma::rowvec labels(log_lik.n_rows, arma::fill::zeros);
+
+        for (arma::uword j = 0; j < log_lik.n_rows; j++) {
+
+          double max_val = -arma::datum::inf;
+
+          for (arma::uword i = 0; i < k; i++) {
+
+            double val = log_weights(i) + log_lik(j,i);
+
+            if (std::isnan(val)) { Rcpp::stop("the log-likelihood is not defined. The centroids might include missing values"); }
+
+            if (val > max_val) {                                                                       // the first component in case of ties
+
+              max_val = val;
+
+              labels(j) = i;
+            }
+          }
+
+          if (max_val == -arma::datum::inf) {                                                          // the squared distances to all components overflow: no component is preferred
+
+            proba.row(j).fill(1.0 / k);
+
+            continue;
+          }
+
+          double row_sum = 0.0;
+
+          for (arma::uword i = 0; i < k; i++) {
+
+            proba(j,i) = std::exp(log_weights(i) + log_lik(j,i) - max_val);                            // the largest value is 1, therefore the sum is at least 1
+
+            row_sum += proba(j,i);
+          }
+
+          proba.row(j) /= row_sum;
+        }
+
+        return Rcpp::List::create( Rcpp::Named("Log_likelihood_raw") = log_lik,
+                                   Rcpp::Named("cluster_proba") = proba,
+                                   Rcpp::Named("cluster_labels") = labels );
       }
 
 

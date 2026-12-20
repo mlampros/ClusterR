@@ -6,6 +6,11 @@
   * two rows without a shared observed column now have the distance `NaN` for every method. Before, `euclidean` and `manhattan` returned 0 and `chebyshev` ended the R session
 * The `canberra` and `jaccard_coefficient` distances no longer count columns where both values are 0 as a difference, so identical rows have a distance of 0. Results can change, also in the k-medoids functions that use these distances.
 * The `mahalanobis` distance of the `distance_matrix()` and `Cluster_Medoids()` functions is faster. The results are the same except for rounding.
+* I fixed the probabilities and labels of `predict_GMM()` and of the `predict()` method for `GMMCluster` objects. Results can change:
+  * a small constant was added to the densities, so the probabilities were too similar for data with many columns, and points far from all components always received the label 1. Probabilities and labels now follow from the weights and the returned log-likelihoods
+  * models with many columns and small (or large) variances no longer stop with an error about the determinant, or return infinite log-likelihoods
+  * covariances that are not positive definite, and negative weights, are now an error
+* The `predict_GMM()` function is faster for diagonal covariance matrices.
 
 
 ## ClusterR 1.3.7
