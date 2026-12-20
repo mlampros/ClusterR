@@ -3,3 +3,6 @@ docs/
 docs
 .Rproj.user
 .vscode/
+src/*.o
+src/*.so
+src/*.dll
