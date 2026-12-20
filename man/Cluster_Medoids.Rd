@@ -36,7 +36,7 @@ Cluster_Medoids(
 \item{seed}{`r lifecycle::badge("deprecated")` `seed` (integer value for random number generator (RNG)) is no longer supported and will be removed in version 1.4.0}
 }
 \value{
-a list with the following attributes: medoids, medoid_indices, best_dissimilarity, dissimilarity_matrix, clusters, fuzzy_probs (if fuzzy = TRUE), silhouette_matrix, clustering_stats
+a list with the following attributes: medoids, medoid_indices, best_dissimilarity, dissimilarity_matrix, clusters, fuzzy_probs (if fuzzy = TRUE), silhouette_matrix, clustering_stats, distance_metric, minkowski_p, inv_cov (the inverse covariance of the data if distance_metric = "mahalanobis"). The medoids are a matrix with one row for each cluster, or the medoid indices if the data is a dissimilarity matrix
 }
 \description{
 Partitioning around medoids

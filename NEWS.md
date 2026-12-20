@@ -18,6 +18,13 @@
 * I fixed the silhouette statistics for a single cluster and for clusters with one member. Results can change:
   * `silhouette_of_clusters()` with a single cluster, and the k-medoids functions with identical rows, no longer end the R session. The silhouette widths are 0, and the neighbor cluster and the outer-cluster dissimilarity of the k-medoids functions are `NA`
   * the intra-cluster dissimilarity of the only member of a cluster is 0 instead of `NaN`, so `Optimal_Clusters_Medoids()` returns and plots the average dissimilarity for these clusterings too
+* I fixed the `predict()` and `print()` methods for the results of `Cluster_Medoids()` and `Clara_Medoids()`. Results can change:
+  * `predict()` uses the covariance of the training data for the `mahalanobis` distance. Before, it used the covariance of the new data, so the label of a row depended on the other rows, and a single row ended the R session. `predict_Medoids()` still uses the covariance of the new data and gives an error for a single row
+  * `predict()` uses the `minkowski_p` of the fit. Before, it always used 1 unless the value was given again
+  * the `medoids` of `Cluster_Medoids()` are a matrix also for one cluster or one column, so these results can be used for predictions. A result of a dissimilarity matrix has only the medoid indices, and `predict()` now explains this in the error
+  * the `clustering_stats` of `Clara_Medoids()` number the clusters from 1, as the labels do. Before, they started from 2
+  * results with one cluster and the output of `predict_Medoids()` can be printed
+  * the fitted objects include the new elements `minkowski_p` and `inv_cov`
 
 
 ## ClusterR 1.3.7

@@ -1255,7 +1255,7 @@ cost_clusters_from_dissim_medoids = function(data, medoids) {
 #' @param fuzzy either TRUE or FALSE. If TRUE, then probabilities for each cluster will be returned based on the distance between observations and medoids
 #' @param verbose either TRUE or FALSE, indicating whether progress is printed during clustering
 #' @param seed `r lifecycle::badge("deprecated")` `seed` (integer value for random number generator (RNG)) is no longer supported and will be removed in version 1.4.0
-#' @return a list with the following attributes: medoids, medoid_indices, best_dissimilarity, dissimilarity_matrix, clusters, fuzzy_probs (if fuzzy = TRUE), silhouette_matrix, clustering_stats
+#' @return a list with the following attributes: medoids, medoid_indices, best_dissimilarity, dissimilarity_matrix, clusters, fuzzy_probs (if fuzzy = TRUE), silhouette_matrix, clustering_stats, distance_metric, minkowski_p, inv_cov (the inverse covariance of the data if distance_metric = "mahalanobis"). The medoids are a matrix with one row for each cluster, or the medoid indices if the data is a dissimilarity matrix
 #' @author Lampros Mouselimis
 #' @details
 #' Due to the fact that I didn't have access to the book 'Finding Groups in Data, Kaufman and Rousseeuw, 1990' (which includes the exact algorithm) I implemented the 'Cluster_Medoids' function based on the paper 'Clustering in an Object-Oriented Environment' (see 'References').
@@ -1330,7 +1330,7 @@ Cluster_Medoids = function(data, clusters, distance_metric = 'euclidean', minkow
 
   } else {
 
-    tmp_rows = data[as.vector(medoids_mat$medoids) + 1, ]
+    tmp_rows = data[as.vector(medoids_mat$medoids) + 1, , drop = FALSE]
   }
 
   return(structure(list(call = match.call(),
@@ -1342,8 +1342,22 @@ Cluster_Medoids = function(data, clusters, distance_metric = 'euclidean', minkow
                         silhouette_matrix = dsm,
                         fuzzy_probs = medoids_mat$fuzzy_probs,
                         clustering_stats = cs,
-                        distance_metric = distance_metric),
+                        distance_metric = distance_metric,
+                        minkowski_p = minkowski_p,
+                        inv_cov = if (medoids_mat$flag_dissim_mat) NULL else medoids_inv_cov(data, distance_metric)),
                    class = c("MedoidsCluster", "cluster medoids silhouette")))
+}
+
+
+#' Inverse covariance of the training data, which the predictions of a 'mahalanobis' fit need
+#'
+#' @keywords internal
+#' @noRd
+medoids_inv_cov = function(data, distance_metric) {
+
+  if (distance_metric != "mahalanobis" || nrow(data) < 2) return(NULL)
+
+  suppressWarnings(inverse_covariance(data))                    # the fit already gave the warning for a singular covariance
 }
 
 
@@ -1361,7 +1375,7 @@ Cluster_Medoids = function(data, clusters, distance_metric = 'euclidean', minkow
 #' @param fuzzy either TRUE or FALSE. If TRUE, then probabilities for each cluster will be returned based on the distance between observations and medoids
 #' @param verbose either TRUE or FALSE, indicating whether progress is printed during clustering
 #' @param seed integer value for random number generator (RNG)
-#' @return a list with the following attributes : medoids, medoid_indices, sample_indices, best_dissimilarity, clusters, fuzzy_probs (if fuzzy = TRUE), clustering_stats, dissimilarity_matrix, silhouette_matrix
+#' @return a list with the following attributes : medoids, medoid_indices, sample_indices, best_dissimilarity, clusters, fuzzy_probs (if fuzzy = TRUE), clustering_stats, dissimilarity_matrix, silhouette_matrix, distance_metric, minkowski_p, inv_cov (the inverse covariance of the data if distance_metric = "mahalanobis")
 #' @author Lampros Mouselimis
 #' @details
 #' The Clara_Medoids function is implemented in the same way as the 'clara' (clustering large applications) algorithm (Kaufman and Rousseeuw(1990)). In the 'Clara_Medoids'
@@ -1417,8 +1431,6 @@ Clara_Medoids = function(data, clusters, samples, sample_size, distance_metric =
 
   colnames(cs) = c('clusters', 'number_obs', 'max_dissimilarity', 'average_dissimilarity', 'isolation')
 
-  cs$clusters = cs$clusters + 1
-
   return(structure(list(call = match.call(),
                         medoids = medoids_mat$medoids,
                         medoid_indices = as.vector(medoids_mat$medoid_indices) + 1,
@@ -1429,7 +1441,9 @@ Clara_Medoids = function(data, clusters, samples, sample_size, distance_metric =
                         fuzzy_probs = medoids_mat$fuzzy_probs,
                         clustering_stats = cs,
                         dissimilarity_matrix = medoids_mat$dissimilarity_matrix,
-                        distance_metric = distance_metric),
+                        distance_metric = distance_metric,
+                        minkowski_p = minkowski_p,
+                        inv_cov = medoids_inv_cov(data, distance_metric)),
                    class = c("MedoidsCluster", "cluster medoids silhouette")))
 }
 
@@ -1445,6 +1459,9 @@ Clara_Medoids = function(data, clusters, samples, sample_size, distance_metric =
 #' @param threads an integer specifying the number of cores to run in parallel. Openmp will be utilized to parallelize the number of initializations (num_init)
 #' @return a list with the following attributes will be returned : clusters, fuzzy_clusters (if fuzzy = TRUE), dissimilarity.
 #' @author Lampros Mouselimis
+#' @details
+#' If the distance_metric is \emph{mahalanobis}, then the \emph{predict_Medoids} function uses the covariance of the new data, so that the result for a row depends on the other rows, and a single row is an error.
+#' The \emph{predict} method uses the covariance of the training data, which is included in the fitted object.
 #' @export
 #' @examples
 #'
@@ -1459,10 +1476,23 @@ Clara_Medoids = function(data, clusters, samples, sample_size, distance_metric =
 #' pm = predict_Medoids(dat, MEDOIDS = cm$medoids, 'euclidean', fuzzy = TRUE)
 predict_Medoids = function(data, MEDOIDS = NULL, distance_metric = 'euclidean', fuzzy = FALSE, minkowski_p = 1.0, threads = 1) {
 
+  res = medoids_prediction(data, MEDOIDS, distance_metric, fuzzy, minkowski_p, threads)
+
+  structure(c(list(call = match.call()), res), class = c("MedoidsCluster", "cluster medoids silhouette"))
+}
+
+
+#' Predictions for the Medoid functions, where 'inv_cov' is the inverse covariance for the 'mahalanobis' distance (NULL: calculated from the data)
+#'
+#' @keywords internal
+#' @noRd
+medoids_prediction = function(data, MEDOIDS, distance_metric, fuzzy, minkowski_p, threads, inv_cov = NULL) {
+
   if ('data.frame' %in% class(data)) data = as.matrix(data)
   if (!inherits(data, 'matrix')) stop('data should be either a matrix or a data frame')
   if ('data.frame' %in% class(MEDOIDS)) MEDOIDS = as.matrix(MEDOIDS)
   if (is.null(MEDOIDS)) stop('the MEDOIDS should be a non-empty matrix or data frame')
+  if (!is.matrix(MEDOIDS)) stop('the MEDOIDS should be a matrix or a data frame with one row for each cluster')
   if (ncol(MEDOIDS) != ncol(data)) stop('the MEDOIDS columns should be equal to the number of columns of the data')
   if (!distance_metric %in% c("euclidean", "manhattan", "chebyshev", "canberra", "braycurtis", "pearson_correlation", "simple_matching_coefficient", "minkowski",
                               "hamming", "jaccard_coefficient", "Rao_coefficient", "mahalanobis", "cosine"))
@@ -1476,28 +1506,28 @@ predict_Medoids = function(data, MEDOIDS = NULL, distance_metric = 'euclidean', 
 
   if (!flag_non_finite) stop("the data includes NaN's or +/- Inf values")
 
-  res = predict_medoids(data, distance_metric, MEDOIDS, minkowski_p, threads, fuzzy, 1.0e-6)
+  res = predict_medoids(data, distance_metric, MEDOIDS, minkowski_p, threads, fuzzy, 1.0e-6, inv_cov)
 
-  structure(
-    list(call = match.call(),
-         clusters = as.vector(res$clusters) + 1,
-         fuzzy_clusters = res$fuzzy_clusters,
-         dissimilarity = res$dissimilarity,
-         distance_metric = distance_metric),
-    class = c("MedoidsCluster", "cluster medoids silhouette"))
+  list(clusters = as.vector(res$clusters) + 1,
+       fuzzy_clusters = res$fuzzy_clusters,
+       dissimilarity = res$dissimilarity,
+       distance_metric = distance_metric)
 }
 
 
 #' @rdname predict_Medoids
-#' @param object,newdata,... arguments for the `predict` generic
+#' @param object,newdata,... arguments for the `predict` generic. The \emph{minkowski_p} of the fit is used, unless another value is given
 #' @export
 predict.MedoidsCluster <- function(object, newdata, fuzzy = FALSE, threads = 1, ...) {
-  out <- predict_Medoids(newdata,
-                         MEDOIDS = object$medoids,
-                         distance_metric = object$distance_metric,
-                         fuzzy = fuzzy,
-                         threads = threads,
-                         ...)
+  if (!is.matrix(object$medoids))
+    stop("the fitted object does not include the medoids as rows of the data (for instance because it was fitted to a dissimilarity matrix), therefore new data can not be predicted")
+  if (object$distance_metric == "mahalanobis" && is.null(object$inv_cov))
+    warning("the fitted object does not include the covariance of the training data, therefore the covariance of the new data is used", call. = FALSE)
+  fit_p <- if (is.null(object$minkowski_p)) 1.0 else object$minkowski_p
+  predict_fit <- function(minkowski_p = fit_p) {
+    medoids_prediction(newdata, object$medoids, object$distance_metric, fuzzy, minkowski_p, threads, object$inv_cov)
+  }
+  out <- predict_fit(...)
   if (fuzzy) {
     return(out$fuzzy_clusters)
   }
@@ -1508,17 +1538,26 @@ predict.MedoidsCluster <- function(object, newdata, fuzzy = FALSE, threads = 1, 
 
 #' @export
 print.MedoidsCluster <- function(x, ...) {
-  stats <- as.data.frame(t(x$clustering_stats[-1]))
+  cluster_stats <- x$clustering_stats
+  if (is.null(cluster_stats)) {                                 # a fit with one cluster or the output of predict_Medoids()
+    sizes <- table(x$clusters)
+    cluster_stats <- data.frame(clusters = names(sizes), number_obs = as.vector(sizes))
+  }
+  stats <- as.data.frame(t(cluster_stats[-1]))
   for (nm in names(stats))
     stats[[nm]] <- format(stats[[nm]], drop0trailing = T)
-  stats <- do.call(rbind, list(index = x$medoid_indices, stats))
-  rownames(stats) <- paste("  ", rownames(stats))
-  colnames(stats) <- x$clustering_stats$clusters
+  if (!is.null(x$medoid_indices))
+    stats <- do.call(rbind, list(index = x$medoid_indices, stats))
+  if (ncol(stats) > 0)                                          # no columns: a prediction for data without rows
+    rownames(stats) <- paste("  ", rownames(stats))
+  colnames(stats) <- cluster_stats$clusters
   cat("Medoids Cluster\n",
-      "Call:", deparse(x$call), "\n",
-      "Data cols:", ncol(x$medoids), "\n",
-      "Medoids:", nrow(x$medoids), "\n",
-      "Cluster stats:\n")
+      "Call:", deparse(x$call), "\n")
+  if (is.matrix(x$medoids))
+    cat(" Data cols:", ncol(x$medoids), "\n")
+  if (!is.null(x$medoid_indices))
+    cat(" Medoids:", length(x$medoid_indices), "\n")
+  cat(" Cluster stats:\n")
   print(stats)
 }
 

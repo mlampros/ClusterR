@@ -3030,9 +3030,10 @@ namespace clustR {
 
       // calculate global dissimilarities for claraMedoids
       // the function can handle missing values by using pair-wise deletion
+      // the 'mahalanobis' distance uses 'inv_cov' (the inverse covariance, for instance of the training data) or, if it is empty, the inverse covariance of the data
       //
 
-      arma::mat dissim_MEDOIDS(arma::mat& data, std::string& method, arma::mat MEDOIDS, double minkowski_p = 1.0, int threads = 1, double eps = 1.0e-6) {
+      arma::mat dissim_MEDOIDS(arma::mat& data, std::string& method, arma::mat MEDOIDS, double minkowski_p = 1.0, int threads = 1, double eps = 1.0e-6, arma::mat inv_cov = arma::mat()) {
 
         #ifdef _OPENMP
         omp_set_num_threads(threads);
@@ -3051,7 +3052,19 @@ namespace clustR {
 
         if (method == "mahalanobis") {
 
-          cov_mat = INV_EXC(data);
+          if (!inv_cov.is_empty()) {
+
+            if (inv_cov.n_rows != COLS || inv_cov.n_cols != COLS) { Rcpp::stop("the rows and columns of the inverse covariance should be equal to the number of columns of the data"); }
+
+            cov_mat = inv_cov;
+          }
+
+          else {
+
+            if (data.n_rows == 1) { Rcpp::stop("the mahalanobis distance needs the covariance of the data, which can not be calculated from a single row"); }      // checked here, because an exception must not leave the parallel region
+
+            cov_mat = INV_EXC(data);
+          }
         }
 
         unsigned int ITERS = data.n_rows;
@@ -3301,9 +3314,11 @@ namespace clustR {
       // prediction function for the k-medoids
       //
 
-      Rcpp::List predict_medoids(arma::mat& data, std::string method, arma::mat MEDOIDS, double minkowski_p = 1.0, int threads = 1, bool fuzzy = false, double eps = 1.0e-6) {
+      Rcpp::List predict_medoids(arma::mat& data, std::string method, arma::mat MEDOIDS, double minkowski_p = 1.0, int threads = 1, bool fuzzy = false, double eps = 1.0e-6, arma::mat inv_cov = arma::mat()) {
 
-        arma::mat tmp_dist = dissim_MEDOIDS(data, method, MEDOIDS, minkowski_p, threads, eps);
+        arma::mat tmp_dist = dissim_MEDOIDS(data, method, MEDOIDS, minkowski_p, threads, eps, inv_cov);
+
+        if (method == "mahalanobis" && tmp_dist.has_nan()) { Rcpp::stop("the mahalanobis distances can not be calculated, because the covariance matrix is singular"); }
 
         arma::mat fuz_out;
 

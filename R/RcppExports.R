@@ -73,8 +73,12 @@ ClaraMedoids <- function(data, clusters, method, samples, sample_size, minkowski
     .Call(`_ClusterR_ClaraMedoids`, data, clusters, method, samples, sample_size, minkowski_p, threads, verbose, swap_phase, fuzzy, seed)
 }
 
-predict_medoids <- function(data, method, MEDOIDS, minkowski_p = 1.0, threads = 1L, fuzzy = FALSE, eps = 1.0e-6) {
-    .Call(`_ClusterR_predict_medoids`, data, method, MEDOIDS, minkowski_p, threads, fuzzy, eps)
+inverse_covariance <- function(data) {
+    .Call(`_ClusterR_inverse_covariance`, data)
+}
+
+predict_medoids <- function(data, method, MEDOIDS, minkowski_p = 1.0, threads = 1L, fuzzy = FALSE, eps = 1.0e-6, inv_cov = NULL) {
+    .Call(`_ClusterR_predict_medoids`, data, method, MEDOIDS, minkowski_p, threads, fuzzy, eps, inv_cov)
 }
 
 split_rcpp_lst <- function(lst) {

@@ -401,15 +401,34 @@ Rcpp::List ClaraMedoids(arma::mat& data, int clusters, std::string method, int s
 
 
 
+// inverse covariance of the data for the 'mahalanobis' distance (the pseudo-inverse if the covariance is singular)
+//
+
+// [[Rcpp::export]]
+arma::mat inverse_covariance(arma::mat& data) {
+
+  ClustHeader CRH;
+
+  return CRH.INV_EXC(data);
+}
+
+
+
 // prediction function for the k-medoids
 //
 
 // [[Rcpp::export]]
-Rcpp::List predict_medoids(arma::mat& data, std::string method, arma::mat MEDOIDS, double minkowski_p = 1.0, int threads = 1, bool fuzzy = false, double eps = 1.0e-6) {
+Rcpp::List predict_medoids(arma::mat& data, std::string method, arma::mat MEDOIDS, double minkowski_p = 1.0, int threads = 1, bool fuzzy = false, double eps = 1.0e-6,
+
+                           Rcpp::Nullable<Rcpp::NumericMatrix> inv_cov = R_NilValue) {
 
   ClustHeader CRH;
 
-  return CRH.predict_medoids(data, method, MEDOIDS, minkowski_p, threads, fuzzy, eps);
+  arma::mat inv_cov_mat;                          // empty: the covariance of the data is used
+
+  if (inv_cov.isNotNull()) { inv_cov_mat = Rcpp::as<arma::mat>(inv_cov); }
+
+  return CRH.predict_medoids(data, method, MEDOIDS, minkowski_p, threads, fuzzy, eps, inv_cov_mat);
 }
 
 
