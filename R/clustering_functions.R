@@ -2519,8 +2519,8 @@ distance_matrix = function(data, method = 'euclidean', upper = FALSE, diagonal =
 
 #' Affinity propagation clustering
 #'
-#' @param data a matrix. Either a similarity matrix (where number of rows equal to number of columns) or a 3-dimensional matrix where the 1st, 2nd and 3rd column correspond to (i-index, j-index, value) triplet of a similarity matrix.
-#' @param p a numeric vector of size 1 or size equal to the number of rows of the input matrix. See the details section for more information.
+#' @param data a matrix. Either a similarity matrix (where number of rows equal to number of columns) or a 3-dimensional matrix where the 1st, 2nd and 3rd column correspond to (i-index, j-index, value) triplet of a similarity matrix. The indices of the triplets start from 0. See the details section for more information.
+#' @param p a numeric vector of size 1 or size equal to the number of data points (the number of rows of a similarity matrix). See the details section for more information.
 #' @param maxits a numeric value specifying the maximum number of iterations (defaults to 1000)
 #' @param convits a numeric value. If the estimated exemplars stay fixed for convits iterations, the affinity propagation algorithm terminates early (defaults to 100)
 #' @param dampfact a float number specifying the update equation damping level in [0.5, 1). Higher values correspond to heavy damping, which may be needed if oscillations occur (defaults to 0.9)
@@ -2546,6 +2546,10 @@ distance_matrix = function(data, method = 'euclidean', upper = FALSE, diagonal =
 #' determined clusters have remained constant for a certain number of iterations... ( https://www.ncbi.nlm.nih.gov/pmc/articles/PMC5650075/  -- See chapter 2 )
 #'
 #' Excluding the main diagonal of the similarity matrix when calculating the median as preference ('p') value can be considered as another option too.
+#'
+#' If \emph{data} consists of (i, j, value) triplets, then \emph{value} is the similarity of data point i to data point j. The indices are whole numbers that start from 0 (subtract 1 from R indices), and the
+#' index 0 must appear at least once. The number of data points is the largest index plus 1, or the length of \emph{p} if \emph{p} is a vector. Pairs that are not included have a similarity of -Inf, so (i, j) and (j, i)
+#' are both needed if the similarities are symmetric. A matrix with 3 rows and 3 columns is always used as a similarity matrix.
 #'
 #' @references
 #' https://www.psi.toronto.edu/index.php?q=affinity%20propagation
@@ -2573,7 +2577,7 @@ AP_affinity_propagation = function(data, p, maxits = 1000, convits = 100, dampfa
 
   lst_res = affinity_propagation(data, p, maxits, convits, dampfact, details, nonoise, 2.2204e-16, time)
 
-  vec_clust = rep(NA, nrow(data))
+  vec_clust = rep(NA, lst_res$N)                                                 # 'data' can have more (or fewer) rows than data points if it consists of triplets
   ap_clust = lst_res$clusters
   nams_ap_clust = names(ap_clust)
 
@@ -2590,7 +2594,7 @@ AP_affinity_propagation = function(data, p, maxits = 1000, convits = 100, dampfa
 
 #' Affinity propagation preference range
 #'
-#' @param data a matrix. Either a similarity matrix (where number of rows equal to number of columns) or a 3-dimensional matrix where the 1st, 2nd and 3rd column correspond to (i-index, j-index, value) triplet of a similarity matrix.
+#' @param data a matrix. Either a similarity matrix (where number of rows equal to number of columns) or a 3-dimensional matrix where the 1st, 2nd and 3rd column correspond to (i-index, j-index, value) triplet of a similarity matrix. The indices of the triplets start from 0. See the details section for more information.
 #' @param method a character string specifying the preference range method to use. One of 'exact', 'bound'. See the details section for more information.
 #' @param threads an integer specifying the number of cores to run in parallel ( applies only if \emph{method} is set to 'exact' which is more computationally intensive )
 #' @export
@@ -2601,7 +2605,8 @@ AP_affinity_propagation = function(data, p, maxits = 1000, convits = 100, dampfa
 #' the similarity of data point i to k need not be equal to the similarity of data point k to i). These may be passed in an NxN matrix of similarities, \emph{data}, where data(i,k) is the similarity of
 #' point i to point k. In fact, only a smaller number of relevant similarities need to be provided, in which case the others are assumed to be -Inf. M similarity values are known, can be passed
 #' in an Mx3 matrix \emph{data}, where each row of \emph{data} contains a pair of data point indices and a corresponding similarity value: data(j,3) is the similarity of data point data(j,1) to
-#' data point data(j,2).
+#' data point data(j,2). The indices are whole numbers that start from 0 (subtract 1 from R indices), the index 0 must appear at least once, and the number of data points is the largest index plus 1. The similarity
+#' of a data point to itself is 0 if it is not included. A matrix with 3 rows and 3 columns is always used as a similarity matrix.
 #'
 #' A single-cluster solution may not exist, in which case pmin is set to NaN. The \emph{AP_preferenceRange} uses one of the methods below to compute pmin and pmax:
 #'

@@ -36,6 +36,11 @@
   * the `entropy` is now calculated within the clusters, as the measure is defined. Before, it was calculated within the true classes, so pure clusters could get a high entropy and values above 1 were possible
   * if both vectors have a single group, or both have only groups with one member, every method returns its best value. Before, `adjusted_rand_index`, `jaccard_index` and `fowlkes_mallows_index` could be `NaN`, and `nvi` was 1 instead of 0. The `entropy` for a single true class is 0 instead of `NaN` or `Inf`
   * missing values in the labels are now an error. Before, these observations were ignored only in a part of the calculations, so for example `adjusted_rand_index` and `purity` were wrong
+* I fixed the affinity propagation functions `AP_affinity_propagation()` and `AP_preferenceRange()`. Results can change:
+  * `netsim`, `dpsim` and `expref` are no longer cut to whole numbers. Before, they were 0 for small similarities and wrong for very large ones. The clusters are the same
+  * similarities of `-Inf` work with the default `nonoise`. Before, the added noise could turn them into `NaN`, and no clusters were found
+  * a list of (i, j, similarity) triplets can be incomplete, as the help page describes. The number of data points is the largest index plus 1 (or the length of `p`), and `clusters_vectorized` has one value per data point. The indices start from 0, which is now documented, and other indices give a clear error
+  * the lower limit of `AP_preferenceRange()` with `method = "bound"` could be too high, because one data point was left out of the calculation. It is also no longer `NaN` if only one data point has no similarities to the others
 
 
 ## ClusterR 1.3.7
