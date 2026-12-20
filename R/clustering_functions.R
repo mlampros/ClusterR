@@ -2410,7 +2410,7 @@ center_scale = function(data, mean_center = TRUE, sd_scale = TRUE) {
 #' @param diagonal either TRUE or FALSE specifying if the diagonal of the distance matrix should be returned. If FALSE then the diagonal will be filled with NA's
 #' @param minkowski_p a numeric value specifying the minkowski parameter in case that method = "minkowski"
 #' @param threads the number of cores to run in parallel (if OpenMP is available)
-#' @return a matrix
+#' @return a matrix. If the data includes missing values, then each distance uses the columns where both rows are observed, and it is NaN if there is no such column (the \emph{mahalanobis} method does not accept missing values)
 #' @export
 #' @examples
 #'

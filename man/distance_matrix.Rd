@@ -27,7 +27,7 @@ distance_matrix(
 \item{threads}{the number of cores to run in parallel (if OpenMP is available)}
 }
 \value{
-a matrix
+a matrix. If the data includes missing values, then each distance uses the columns where both rows are observed, and it is NaN if there is no such column (the \emph{mahalanobis} method does not accept missing values)
 }
 \description{
 Distance matrix calculation

@@ -1,4 +1,13 @@
 
+## ClusterR 1.3.8
+
+* I fixed the distances of the `distance_matrix()` function for data with missing values. Results can change:
+  * the distances were wrong if the data had missing values and more than 16 columns
+  * two rows without a shared observed column now have the distance `NaN` for every method. Before, `euclidean` and `manhattan` returned 0 and `chebyshev` ended the R session
+* The `canberra` and `jaccard_coefficient` distances no longer count columns where both values are 0 as a difference, so identical rows have a distance of 0. Results can change, also in the k-medoids functions that use these distances.
+* The `mahalanobis` distance of the `distance_matrix()` and `Cluster_Medoids()` functions is faster. The results are the same except for rounding.
+
+
 ## ClusterR 1.3.7
 
 * The `predict()` method for `GMMCluster` objects now has a `type` argument. It returns hard cluster labels by default (`type = "cluster"`), cluster probabilities with `type = "prob"`, and the complete output of `predict_GMM()` with `type = "all"` (see [issue #73](https://github.com/mlampros/ClusterR/issues/73)).

@@ -1915,6 +1915,38 @@ namespace clustR {
 
         double tmp_idx;
 
+        arma::rowvec tmp_idx1, tmp_idx2;                        // pair-wise deletion: the values of the two rows in the columns where both are finite
+
+        if (!flag_isfinite) {
+
+          arma::uword count = 0;
+
+          for (arma::uword f = 0; f < data.n_cols; f++) {
+
+            if (std::isfinite(data(i,f)) && std::isfinite(data1(j,f))) { count++; }         // replaced all "arma::is_finite(...)" with "std::isfinite(...)"  [ arma::is_finite() was deprecated - see NEWS.md package version 1.3.4 ]
+          }
+
+          if (count == 0) { return arma::datum::nan; }          // no shared column: the distance is not defined
+
+          tmp_idx1.set_size(count);                             // set the size once, because set_size() does not preserve the existing values
+
+          tmp_idx2.set_size(count);
+
+          arma::uword pos = 0;
+
+          for (arma::uword f = 0; f < data.n_cols; f++) {
+
+            if (std::isfinite(data(i,f)) && std::isfinite(data1(j,f))) {
+
+              tmp_idx1(pos) = data(i,f);
+
+              tmp_idx2(pos) = data1(j,f);
+
+              pos++;
+            }
+          }
+        }
+
         if (method == "euclidean") {
 
           if (flag_isfinite) {
@@ -1923,23 +1955,7 @@ namespace clustR {
 
           else {
 
-            arma::rowvec tmp_idx1;
-
-            int count = 1;
-
-            for (unsigned int f = 0; f < data.row(i).n_elem; f++) {
-
-              if (std::isfinite(data.row(i)(f)) && std::isfinite(data1.row(j)(f))) {         // replaced all "arma::is_finite(...)" with "std::isfinite(...)"  [ arma::is_finite() was deprecated - see NEWS.md package version 1.3.4 ]
-
-                tmp_idx1.set_size(count);
-
-                tmp_idx1(count - 1) = data.row(i)(f) - data1.row(j)(f);
-
-                count += 1;
-              }
-            }
-
-            tmp_idx = std::sqrt(arma::as_scalar(arma::accu(arma::square(tmp_idx1))));
+            tmp_idx = std::sqrt(arma::as_scalar(arma::accu(arma::square(tmp_idx1 - tmp_idx2))));
           }
         }
 
@@ -1951,23 +1967,7 @@ namespace clustR {
 
           else {
 
-            arma::rowvec tmp_idx1;
-
-            int count = 1;
-
-            for (unsigned int f = 0; f < data.row(i).n_elem; f++) {
-
-              if (std::isfinite(data.row(i)(f)) && std::isfinite(data1.row(j)(f))) {
-
-                tmp_idx1.set_size(count);
-
-                tmp_idx1(count - 1) = data.row(i)(f) - data1.row(j)(f);
-
-                count += 1;
-              }
-            }
-
-            tmp_idx = arma::as_scalar(arma::accu(arma::abs(tmp_idx1)));
+            tmp_idx = arma::as_scalar(arma::accu(arma::abs(tmp_idx1 - tmp_idx2)));
           }
         }
 
@@ -1979,62 +1979,25 @@ namespace clustR {
 
           else {
 
-            arma::rowvec tmp_idx1;
-
-            int count = 1;
-
-            for (unsigned int f = 0; f < data.row(i).n_elem; f++) {
-
-              if (std::isfinite(data.row(i)(f)) && std::isfinite(data1.row(j)(f))) {
-
-                tmp_idx1.set_size(count);
-
-                tmp_idx1(count - 1) = data.row(i)(f) - data1.row(j)(f);
-
-                count += 1;
-              }
-            }
-
-            tmp_idx = arma::as_scalar(arma::max(arma::abs(tmp_idx1)));
+            tmp_idx = arma::as_scalar(arma::max(arma::abs(tmp_idx1 - tmp_idx2)));
           }
         }
 
         else if (method == "canberra") {
 
-          if (flag_isfinite) {
+          tmp_idx = 0.0;
 
-            tmp_idx = arma::as_scalar(arma::accu(arma::abs((data.row(i) - data1.row(j)) + eps)/(arma::abs(data.row(i)) + arma::abs(data1.row(j)) + eps)));}       // added 'eps' otherwise rstudio crashes
+          arma::uword n_vals = flag_isfinite ? data.n_cols : tmp_idx1.n_elem;
 
-          else {
+          for (arma::uword f = 0; f < n_vals; f++) {
 
-            arma::rowvec tmp_idx1, tmp_idx2;
+            double x_val = flag_isfinite ? data.at(i,f) : tmp_idx1.at(f);
 
-            int count = 1;
+            double y_val = flag_isfinite ? data1.at(j,f) : tmp_idx2.at(f);
 
-            for (unsigned int f = 0; f < data.row(i).n_elem; f++) {
+            double denom = std::abs(x_val) + std::abs(y_val);
 
-              if (std::isfinite(data.row(i)(f)) && std::isfinite(data1.row(j)(f))) {
-
-                tmp_idx1.set_size(count);
-
-                tmp_idx2.set_size(count);
-
-                tmp_idx1(count - 1) = data.row(i)(f);
-
-                tmp_idx2(count - 1) = data1.row(j)(f);
-
-                count += 1;
-              }
-            }
-
-            if (!tmp_idx1.is_empty()) {
-
-              tmp_idx = arma::as_scalar(arma::accu(arma::abs((tmp_idx1 - tmp_idx2) + eps)/(arma::abs(tmp_idx1) + arma::abs(tmp_idx2) + eps)));}
-
-            else {
-
-              tmp_idx = arma::datum::nan;
-            }
+            if (denom > 0.0) { tmp_idx += std::abs(x_val - y_val) / denom; }                // a column where both values are 0 is skipped (0/0), as in stats::dist()
           }
         }
 
@@ -2046,34 +2009,7 @@ namespace clustR {
 
           else {
 
-            arma::rowvec tmp_idx1, tmp_idx2;
-
-            int count = 1;
-
-            for (unsigned int f = 0; f < data.row(i).n_elem; f++) {
-
-              if (std::isfinite(data.row(i)(f)) && std::isfinite(data1.row(j)(f))) {
-
-                tmp_idx1.set_size(count);
-
-                tmp_idx2.set_size(count);
-
-                tmp_idx1(count - 1) = data.row(i)(f);
-
-                tmp_idx2(count - 1) = data1.row(j)(f);
-
-                count += 1;
-              }
-            }
-
-            if (!tmp_idx1.is_empty()) {
-
-              tmp_idx = arma::as_scalar(arma::accu(arma::abs((tmp_idx1 - tmp_idx2)))/(arma::accu(arma::abs(tmp_idx1)) + arma::accu(arma::abs(tmp_idx2))));}
-
-            else {
-
-              tmp_idx = arma::datum::nan;
-            }
+            tmp_idx = arma::as_scalar(arma::accu(arma::abs((tmp_idx1 - tmp_idx2)))/(arma::accu(arma::abs(tmp_idx1)) + arma::accu(arma::abs(tmp_idx2))));
           }
         }
 
@@ -2085,34 +2021,7 @@ namespace clustR {
 
           else {
 
-            arma::rowvec tmp_idx1, tmp_idx2;
-
-            int count = 1;
-
-            for (unsigned int f = 0; f < data.row(i).n_elem; f++) {
-
-              if (std::isfinite(data.row(i)(f)) && std::isfinite(data1.row(j)(f))) {
-
-                tmp_idx1.set_size(count);
-
-                tmp_idx2.set_size(count);
-
-                tmp_idx1(count - 1) = data.row(i)(f);
-
-                tmp_idx2(count - 1) = data1.row(j)(f);
-
-                count += 1;
-              }
-            }
-
-            if (!tmp_idx1.is_empty()) {
-
-              tmp_idx = arma::as_scalar(1.0 - arma::cor(tmp_idx1, tmp_idx2));}
-
-            else {
-
-              tmp_idx = arma::datum::nan;
-            }
+            tmp_idx = arma::as_scalar(1.0 - arma::cor(tmp_idx1, tmp_idx2));
           }
         }
 
@@ -2124,34 +2033,7 @@ namespace clustR {
 
           else {
 
-            arma::rowvec tmp_idx1, tmp_idx2;
-
-            int count = 1;
-
-            for (unsigned int f = 0; f < data.row(i).n_elem; f++) {
-
-              if (std::isfinite(data.row(i)(f)) && std::isfinite(data1.row(j)(f))) {
-
-                tmp_idx1.set_size(count);
-
-                tmp_idx2.set_size(count);
-
-                tmp_idx1(count - 1) = data.row(i)(f);
-
-                tmp_idx2(count - 1) = data1.row(j)(f);
-
-                count += 1;
-              }
-            }
-
-            if (!tmp_idx1.is_empty()) {
-
-              tmp_idx = 1.0 - (arma::as_scalar(arma::accu(tmp_idx1 % tmp_idx2)) / (std::sqrt(arma::accu(arma::pow(tmp_idx1, 2.0))) * std::sqrt(arma::accu(arma::pow(tmp_idx2, 2.0)))));}
-
-            else {
-
-              tmp_idx = arma::datum::nan;
-            }
+            tmp_idx = 1.0 - (arma::as_scalar(arma::accu(tmp_idx1 % tmp_idx2)) / (std::sqrt(arma::accu(arma::pow(tmp_idx1, 2.0))) * std::sqrt(arma::accu(arma::pow(tmp_idx2, 2.0)))));
           }
         }
 
@@ -2179,50 +2061,22 @@ namespace clustR {
 
           else {
 
-            arma::rowvec tmp_idx1, tmp_idx2;
+            double a = eps;
+            double d = eps;
 
-            int count = 1;
+            for (unsigned int t = 0; t < tmp_idx1.n_elem; t++) {
 
-            for (unsigned int f = 0; f < data.row(i).n_elem; f++) {
+              if (tmp_idx1(t) == 1 && tmp_idx2(t) == 1) {
 
-              if (std::isfinite(data.row(i)(f)) && std::isfinite(data1.row(j)(f))) {
+                a += 1.0;}
 
-                tmp_idx1.set_size(count);
+              if (tmp_idx1(t) == 0 && tmp_idx2(t) == 0) {
 
-                tmp_idx2.set_size(count);
-
-                tmp_idx1(count - 1) = data.row(i)(f);
-
-                tmp_idx2(count - 1) = data1.row(j)(f);
-
-                count += 1;
+                d += 1.0;
               }
             }
 
-            if (!tmp_idx1.is_empty()) {
-
-              double a = eps;
-              double d = eps;
-
-              for (unsigned int t = 0; t < tmp_idx1.n_elem; t++) {
-
-                if (tmp_idx1(t) == 1 && tmp_idx2(t) == 1) {
-
-                  a += 1.0;}
-
-                if (tmp_idx1(t) == 0 && tmp_idx2(t) == 0) {
-
-                  d += 1.0;
-                }
-              }
-
-              tmp_idx = 1.0 - ((a + d) / tmp_idx1.n_elem);
-            }
-
-            else {
-
-              tmp_idx = arma::datum::nan;
-            }
+            tmp_idx = 1.0 - ((a + d) / tmp_idx1.n_elem);
           }
         }
 
@@ -2235,34 +2089,7 @@ namespace clustR {
 
           else {
 
-            arma::rowvec tmp_idx1, tmp_idx2;
-
-            int count = 1;
-
-            for (unsigned int f = 0; f < data.row(i).n_elem; f++) {
-
-              if (std::isfinite(data.row(i)(f)) && std::isfinite(data1.row(j)(f))) {
-
-                tmp_idx1.set_size(count);
-
-                tmp_idx2.set_size(count);
-
-                tmp_idx1(count - 1) = data.row(i)(f);
-
-                tmp_idx2(count - 1) = data1.row(j)(f);
-
-                count += 1;
-              }
-            }
-
-            if (!tmp_idx1.is_empty()) {
-
-              tmp_idx = std::pow(arma::as_scalar(arma::accu(arma::pow(arma::abs((tmp_idx1 -tmp_idx2)), minkowski_p))), 1.0 / minkowski_p);}
-
-            else {
-
-              tmp_idx = arma::datum::nan;
-            }
+            tmp_idx = std::pow(arma::as_scalar(arma::accu(arma::pow(arma::abs((tmp_idx1 - tmp_idx2)), minkowski_p))), 1.0 / minkowski_p);
           }
         }
 
@@ -2275,34 +2102,7 @@ namespace clustR {
 
           else {
 
-            arma::rowvec tmp_idx1, tmp_idx2;
-
-            int count = 1;
-
-            for (unsigned int f = 0; f < data.row(i).n_elem; f++) {
-
-              if (std::isfinite(data.row(i)(f)) && std::isfinite(data1.row(j)(f))) {
-
-                tmp_idx1.set_size(count);
-
-                tmp_idx2.set_size(count);
-
-                tmp_idx1(count - 1) = data.row(i)(f);
-
-                tmp_idx2(count - 1) = data1.row(j)(f);
-
-                count += 1;
-              }
-            }
-
-            if (!tmp_idx1.is_empty()) {
-
-              tmp_idx = arma::as_scalar(arma::accu(tmp_idx1 != tmp_idx2)/(tmp_idx1.n_elem * 1.0));}
-
-            else {
-
-              tmp_idx = arma::datum::nan;
-            }
+            tmp_idx = arma::as_scalar(arma::accu(tmp_idx1 != tmp_idx2)/(tmp_idx1.n_elem * 1.0));
           }
         }
 
@@ -2313,83 +2113,28 @@ namespace clustR {
 
         else if (method == "jaccard_coefficient") {                                                                                     // for binary data
 
-          if (flag_isfinite) {
+          double a = 0.0;                                       // both rows are 1
+          double bc = 0.0;                                      // one row is 1 and the other 0
 
-            double a = eps;
-            double b = eps;
-            double c = eps;
+          arma::uword n_vals = flag_isfinite ? data.n_cols : tmp_idx1.n_elem;
 
-            for (unsigned int t = 0; t < data.row(i).n_elem; t++) {
+          for (arma::uword t = 0; t < n_vals; t++) {
 
-              if (data.row(i)(t) == 1 && data1.row(j)(t) == 1) {
+            double x_val = flag_isfinite ? data(i,t) : tmp_idx1(t);
 
-                a += 1.0;}
+            double y_val = flag_isfinite ? data1(j,t) : tmp_idx2(t);
 
-              if (data.row(i)(t) == 1 && data1.row(j)(t) == 0) {
+            if (x_val == 1 && y_val == 1) {
 
-                b += 1.0;}
+              a += 1.0;}
 
-              if (data.row(i)(t) == 0 && data1.row(j)(t) == 1) {
+            if ((x_val == 1 && y_val == 0) || (x_val == 0 && y_val == 1)) {
 
-                c += 1.0;
-              }
-            }
-
-            tmp_idx = 1.0 - (a / (a + b + c));
-          }
-
-          else {
-
-            arma::rowvec tmp_idx1, tmp_idx2;
-
-            int count = 1;
-
-            for (unsigned int f = 0; f < data.row(i).n_elem; f++) {
-
-              if (std::isfinite(data.row(i)(f)) && std::isfinite(data1.row(j)(f))) {
-
-                tmp_idx1.set_size(count);
-
-                tmp_idx2.set_size(count);
-
-                tmp_idx1(count - 1) = data.row(i)(f);
-
-                tmp_idx2(count - 1) = data1.row(j)(f);
-
-                count += 1;
-              }
-            }
-
-            if (!tmp_idx1.is_empty()) {
-
-              double a = eps;
-              double b = eps;
-              double c = eps;
-
-              for (unsigned int t = 0; t < tmp_idx1.n_elem; t++) {
-
-                if (tmp_idx1(t) == 1 && tmp_idx2(t) == 1) {
-
-                  a += 1.0;}
-
-                if (tmp_idx1(t) == 1 && tmp_idx2(t) == 0) {
-
-                  b += 1.0;}
-
-                if (tmp_idx1(t) == 0 && tmp_idx2(t) == 1) {
-
-                  c += 1.0;
-                }
-              }
-
-              tmp_idx = 1.0 - (a / (a + b + c));
-            }
-
-            else {
-
-              tmp_idx = arma::datum::nan;
+              bc += 1.0;
             }
           }
+
+          tmp_idx = (a + bc > 0.0) ? bc / (a + bc) : 0.0;       // two rows without any 1 do not differ, as in stats::dist(method = "binary")
         }
 
         else if (method == "Rao_coefficient") {                                                                                     // for binary data
@@ -2411,45 +2156,17 @@ namespace clustR {
 
           else {
 
-            arma::rowvec tmp_idx1, tmp_idx2;
+            double a = eps;
 
-            int count = 1;
+            for (unsigned int t = 0; t < tmp_idx1.n_elem; t++) {
 
-            for (unsigned int f = 0; f < data.row(i).n_elem; f++) {
+              if (tmp_idx1(t) == 1 && tmp_idx2(t) == 1) {
 
-              if (std::isfinite(data.row(i)(f)) && std::isfinite(data1.row(j)(f))) {
-
-                tmp_idx1.set_size(count);
-
-                tmp_idx2.set_size(count);
-
-                tmp_idx1(count - 1) = data.row(i)(f);
-
-                tmp_idx2(count - 1) = data1.row(j)(f);
-
-                count += 1;
+                a += 1.0;
               }
             }
 
-            if (!tmp_idx1.is_empty()) {
-
-              double a = eps;
-
-              for (unsigned int t = 0; t < tmp_idx1.n_elem; t++) {
-
-                if (tmp_idx1(t) == 1 && tmp_idx2(t) == 1) {
-
-                  a += 1.0;
-                }
-              }
-
-              tmp_idx = 1.0 - (a / tmp_idx1.n_elem);
-            }
-
-            else {
-
-              tmp_idx = arma::datum::nan;
-            }
+            tmp_idx = 1.0 - (a / tmp_idx1.n_elem);
           }
         }
 
@@ -2498,6 +2215,49 @@ namespace clustR {
 
 
 
+      // transform the data so that the euclidean distance of the output rows equals the 'mahalanobis' distance of the input rows
+      // returns false if the inverse covariance has a negative eigenvalue (beyond rounding), then such a transformation does not exist
+      //
+
+      bool mahalanobis_transform(const arma::mat& data, const arma::mat& inv_cov, arma::mat& data_out) {
+
+        arma::vec eigval;
+
+        arma::mat eigvec;
+
+        arma::mat sym_cov = 0.5 * (inv_cov + inv_cov.t());
+
+        arma::vec scale_cols = sym_cov.diag();
+
+        if (scale_cols.min() < 0.0) { return false; }
+
+        scale_cols = arma::sqrt(scale_cols);
+
+        scale_cols.replace(0.0, 1.0);
+
+        sym_cov /= scale_cols * scale_cols.t();                                              // unit diagonal, otherwise digits are lost if the columns have very different scales
+
+        if (!arma::eig_sym(eigval, eigvec, sym_cov)) { return false; }
+
+        if (eigval.min() < -1.0e-10 * std::abs(eigval.max())) { return false; }
+
+        data_out.zeros(data.n_rows, data.n_cols);
+
+        for (arma::uword l = 0; l < data.n_cols; l++) {
+
+          arma::vec centered = (data.col(l) - arma::mean(data.col(l))) * scale_cols(l);                       // centering does not change a distance but avoids the loss of digits if the values are big
+
+          for (arma::uword k = 0; k < data.n_cols; k++) {                                    // column-wise sums (not a matrix product), so that identical rows stay identical
+
+            data_out.col(k) += centered * (eigvec(l,k) * std::sqrt(std::max(eigval(k), 0.0)));
+          }
+        }
+
+        return true;
+      }
+
+
+
       // dissimilarity matrix using various distance metric methods [ the function can handle missing values by using pair-wise deletion ]
       //
 
@@ -2525,20 +2285,52 @@ namespace clustR {
 
         unsigned int ITERS = data.n_rows;
 
+        arma::mat data_transf;
+
+        bool use_transf = (method == "mahalanobis") && (ITERS > 1) && (COLS > 0) && mahalanobis_transform(data, cov_mat, data_transf);
+
+        arma::mat& data_dist = use_transf ? data_transf : data;
+
+        std::string method_dist = use_transf ? "euclidean" : method;
+
         arma::mat mt(ITERS, ITERS);
 
         mt.fill(arma::datum::nan);
 
+        bool loop_error = false;
+
+        std::string loop_message;
+
         unsigned int i,j;
 
         #ifdef _OPENMP
-        #pragma omp parallel for schedule(static) shared(ITERS, method, mt, data, upper, flag_isfinite, cov_mat, minkowski_p, eps) private(i,j)
+        #pragma omp parallel for schedule(static) shared(ITERS, method_dist, mt, data_dist, upper, flag_isfinite, cov_mat, minkowski_p, eps, loop_error, loop_message) private(i,j)
         #endif
         for (i = 0; i < ITERS - 1; i++) {                                                                                   // rows
 
           for (j = i + 1; j < ITERS; j++) {                                                                                 // rows
 
-            double val = METHODS(data, data, method, i, j, flag_isfinite, cov_mat, minkowski_p, eps, true);                 // various methods
+            double val = arma::datum::nan;
+
+            try {
+
+              val = METHODS(data_dist, data_dist, method_dist, i, j, flag_isfinite, cov_mat, minkowski_p, eps, true);       // various methods
+            }
+
+            catch (const std::exception& ex) {                                                                              // an exception must not leave the parallel region (it would end the R session)
+
+              #ifdef _OPENMP
+              #pragma omp critical(ClusterR_dissim_mat_error)
+              #endif
+              {
+                if (!loop_error) {
+
+                  loop_error = true;
+
+                  loop_message = ex.what();
+                }
+              }
+            }
 
             #ifdef _OPENMP
             #pragma omp atomic write
@@ -2554,6 +2346,8 @@ namespace clustR {
             }
           }
         }
+
+        if (loop_error) { Rcpp::stop("the distance calculation failed: " + loop_message); }
 
         if (diagonal) {
 
