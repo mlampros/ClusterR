@@ -15,6 +15,9 @@
   * square data with a diagonal that is not 0 was used as a dissimilarity matrix. In `Clara_Medoids()` this also happened if a sample had as many rows as the data has columns. The distances between the rows are now calculated
   * data that is not square no longer ends the R session if its diagonal sums to 0
   * with more than one thread the clusters could differ from run to run, and some rows could get a wrong label. Every number of threads now gives the result of one thread
+* I fixed the silhouette statistics for a single cluster and for clusters with one member. Results can change:
+  * `silhouette_of_clusters()` with a single cluster, and the k-medoids functions with identical rows, no longer end the R session. The silhouette widths are 0, and the neighbor cluster and the outer-cluster dissimilarity of the k-medoids functions are `NA`
+  * the intra-cluster dissimilarity of the only member of a cluster is 0 instead of `NaN`, so `Optimal_Clusters_Medoids()` returns and plots the average dissimilarity for these clusterings too
 
 
 ## ClusterR 1.3.7

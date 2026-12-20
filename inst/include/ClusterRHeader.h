@@ -1035,6 +1035,21 @@ namespace clustR {
       Rcpp::List SILHOUETTE_metric(arma::mat& data, arma::vec CLUSTER, Rcpp::List tmp_clust, Rcpp::List in_cluster_dist) {
 
         arma::vec unq_values = arma::unique(CLUSTER);
+
+        if (unq_values.n_elem < 2) {                                     // without a second cluster the silhouette widths are 0
+
+          Rcpp::List silhouet_zero(in_cluster_dist.size());
+
+          for (int i = 0; i < in_cluster_dist.size(); i++) {
+
+            Rcpp::NumericVector midl_inter = in_cluster_dist[i];
+
+            silhouet_zero[i] = Rcpp::NumericVector(midl_inter.size());
+          }
+
+          return silhouet_zero;
+        }
+
         arma::mat IDX = PERMUTATIONS_2D(unq_values.n_elem);
         Rcpp::List OUT_cluster_dist(IDX.n_rows);                         // calculate the average-outer-cluster-distances
 
@@ -1180,6 +1195,7 @@ namespace clustR {
           arma::uword unq_clust = arma::as_scalar(arma::unique(dat_iter_clust));
 
           arma::mat dat_iter_disim = Rcpp::as<arma::mat>(clust_disim[i]);                 // cluster-dissimilarities (based on indices), returns a matrix
+          if (idx_iter_clust.n_elem == 1) { dat_iter_disim.zeros(); }                     // a single member has no other members (0/0)
           double disim_avg_iter = arma::mean(dat_iter_disim.row(0));
 
           arma::rowvec dat_iter_silh = Rcpp::as<arma::rowvec>(clust_silh[i]);             // cluster-silhouette (based on indices), returns a vector
@@ -2379,7 +2395,8 @@ namespace clustR {
 
 
 
-      // secondary function for 'silhouette_matrix'
+      // secondary function for 'silhouette_matrix' [ it runs in a parallel region and must not throw. The last value of the 1st field-matrix is the
+      // position of the nearest other cluster, or -1 if there is none ]
       //
 
       arma::field<arma::mat> inner_field_func(unsigned int f, unsigned int sorted_medoids_elem, unsigned int END_IDX_nelem, arma::rowvec& end_indices_vec, arma::mat& data,
@@ -2446,9 +2463,16 @@ namespace clustR {
         // 1st field-matrix extend (add opt_idx):
         //---------------------------------------
 
-        arma::uvec opt_idx = arma::find(outer_clust_diss.row(1) == arma::min(outer_clust_diss.row(1)));
+        int opt_idx = -1;
 
-        SCALARS(0,4) = arma::as_scalar(opt_idx(0));
+        for (unsigned int k = 0; k < sorted_medoids_elem; k++) {
+
+          double tmp_outer = outer_clust_diss(1,k);                                                        // NaN for the cluster of the observation 'f'
+
+          if (!std::isnan(tmp_outer) && (opt_idx < 0 || tmp_outer < outer_clust_diss(1,opt_idx))) { opt_idx = k; }
+        }
+
+        SCALARS(0,4) = opt_idx;
 
         //---------------------
         // return field object:
@@ -2482,6 +2506,8 @@ namespace clustR {
         arma::rowvec sorted_medoids_increment = arma::regspace<arma::rowvec> (1, 1, sorted_medoids_elem);
 
         arma::mat Silhouette_matrix(END_IDX_nelem, 7, arma::fill::zeros);
+
+        const double na_value = NA_REAL;
 
         unsigned int f;
 
@@ -2518,17 +2544,17 @@ namespace clustR {
           #ifdef _OPENMP
           #pragma omp atomic write
           #endif
-          Silhouette_matrix(f, 1) = outer_clust_diss(0,opt_idx);                                            // 2nd column neighboring clusters [ using outer-cluster-dissimilarities ]
+          Silhouette_matrix(f, 1) = opt_idx < 0 ? na_value : outer_clust_diss(0,opt_idx);                   // 2nd column neighboring clusters [ using outer-cluster-dissimilarities, NA if there is no other cluster ]
 
           #ifdef _OPENMP
           #pragma omp atomic write
           #endif
-          Silhouette_matrix(f, 2) = intra_clust_diss / intra_count_obs;                                     // 3rd column intra-cluster-dissimilarities
+          Silhouette_matrix(f, 2) = intra_count_obs > 0 ? intra_clust_diss / intra_count_obs : 0.0;         // 3rd column intra-cluster-dissimilarities [ 0 for a single member ]
 
           #ifdef _OPENMP
           #pragma omp atomic write
           #endif
-          Silhouette_matrix(f, 3) = outer_clust_diss(1,opt_idx);                                            // 4th column outer-cluster-dissimilarities
+          Silhouette_matrix(f, 3) = opt_idx < 0 ? na_value : outer_clust_diss(1,opt_idx);                   // 4th column outer-cluster-dissimilarities
 
           double silh_in_first, silh_in_second;
 
@@ -2545,7 +2571,7 @@ namespace clustR {
           #ifdef _OPENMP
           #pragma omp atomic write
           #endif
-          Silhouette_matrix(f, 4) = calc_silhouette(silh_in_first, silh_in_second);                          // 5th column silhouette widths
+          Silhouette_matrix(f, 4) = intra_count_obs > 0 ? calc_silhouette(silh_in_first, silh_in_second) : 0.0;     // 5th column silhouette widths [ 0 for a single member and without another cluster ]
 
           #ifdef _OPENMP
           #pragma omp atomic write

@@ -44,6 +44,9 @@ Partitioning around medoids
 \details{
 Due to the fact that I didn't have access to the book 'Finding Groups in Data, Kaufman and Rousseeuw, 1990' (which includes the exact algorithm) I implemented the 'Cluster_Medoids' function based on the paper 'Clustering in an Object-Oriented Environment' (see 'References').
 Therefore, the 'Cluster_Medoids' function is an approximate implementation and not an exact one. Furthermore, in comparison to k-means clustering, the function 'Cluster_Medoids' is more robust, because it minimizes the sum of unsquared dissimilarities. Moreover, it doesn't need initial guesses for the cluster centers.
+
+In the 'silhouette_matrix' the intra-cluster dissimilarity and the silhouette width of the only member of a cluster are 0. If the result has a single cluster although more were requested (for instance if all rows are identical),
+then the silhouette widths are 0, and the neighbor cluster and the outer-cluster dissimilarity are NA.
 }
 \examples{
 

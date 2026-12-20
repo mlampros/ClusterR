@@ -679,6 +679,8 @@ print.KMeansCluster <- function(x, ...) {
 #' @param clusters a numeric vector which corresponds to the pre-computed clusters (see the example section for more details). The size of the 'clusters' vector must be equal to the number of rows of the input data
 #' @return a list object where the first sublist is the 'silhouette summary', the second sublist is the 'silhouette matrix' and the third sublist is the 'global average silhouette' (based on the silhouette values of all observations)
 #' @author Lampros Mouselimis
+#' @details
+#' The silhouette width is 0 for the only member of a cluster, and for all observations if there is a single cluster. The intra-cluster dissimilarity of the only member of a cluster is 0.
 #' @export
 #' @examples
 #'
@@ -1258,6 +1260,9 @@ cost_clusters_from_dissim_medoids = function(data, medoids) {
 #' @details
 #' Due to the fact that I didn't have access to the book 'Finding Groups in Data, Kaufman and Rousseeuw, 1990' (which includes the exact algorithm) I implemented the 'Cluster_Medoids' function based on the paper 'Clustering in an Object-Oriented Environment' (see 'References').
 #' Therefore, the 'Cluster_Medoids' function is an approximate implementation and not an exact one. Furthermore, in comparison to k-means clustering, the function 'Cluster_Medoids' is more robust, because it minimizes the sum of unsquared dissimilarities. Moreover, it doesn't need initial guesses for the cluster centers.
+#'
+#' In the 'silhouette_matrix' the intra-cluster dissimilarity and the silhouette width of the only member of a cluster are 0. If the result has a single cluster although more were requested (for instance if all rows are identical),
+#' then the silhouette widths are 0, and the neighbor cluster and the outer-cluster dissimilarity are NA.
 #' @references
 #' Anja Struyf, Mia Hubert, Peter J. Rousseeuw, (Feb. 1997), Clustering in an Object-Oriented Environment, Journal of Statistical Software, Vol 1, Issue 4
 #' @export
@@ -1658,7 +1663,7 @@ Optimal_Clusters_Medoids = function(data, max_clusters, distance_metric, criteri
 
       SUM_dis = sum(stats::na.omit(tmp_dis))
 
-      for (i in 2:max_clusters) { tmp_dis[i] = tmp_dis[i] / SUM_dis }           # the dissimilarities are divided by the sum, so that they are in the range 0 to 1
+      if (SUM_dis != 0) for (i in 2:max_clusters) { tmp_dis[i] = tmp_dis[i] / SUM_dis }           # the dissimilarities are divided by the sum, so that they are in the range 0 to 1
 
       tmp_VAL = as.vector(stats::na.omit(tmp_dis))
 
@@ -1711,7 +1716,7 @@ Optimal_Clusters_Medoids = function(data, max_clusters, distance_metric, criteri
 
       SUM_dis = sum(stats::na.omit(tmp_dis))
 
-      for (i in 2:max_clusters) { tmp_dis[i] = tmp_dis[i] / SUM_dis }            # the dissimilarities are divided by the sum, so that they are in the range 0 to 1
+      if (SUM_dis != 0) for (i in 2:max_clusters) { tmp_dis[i] = tmp_dis[i] / SUM_dis }            # the dissimilarities are divided by the sum, so that they are in the range 0 to 1
 
       if (length(which(is.na(tmp_dis))) > 0) {
 
@@ -1732,7 +1737,7 @@ Optimal_Clusters_Medoids = function(data, max_clusters, distance_metric, criteri
 
       SUM_sil = sum(stats::na.omit(tmp_silh))
 
-      for (i in 2:max_clusters) { tmp_silh[i] = tmp_silh[i] / SUM_sil }             # the silhoutte widths are divided by the sum, so that they are in the range 0 to 1
+      if (SUM_sil != 0) for (i in 2:max_clusters) { tmp_silh[i] = tmp_silh[i] / SUM_sil }             # the silhoutte widths are divided by the sum, so that they are in the range 0 to 1
 
       if (length(which(is.na(tmp_silh))) > 0) {
 
