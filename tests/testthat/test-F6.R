@@ -193,6 +193,65 @@ testthat::test_that("an empty cluster keeps its centroid and the algorithm conve
 })
 
 
+testthat::test_that("a fit with more clusters than distinct rows can be used for predictions", {
+
+  distinct = cbind(1:3, c(2, 5, 1))
+  x = distinct[rep(1:3, each = 10), ]
+  new = rbind(x, cbind(c(0, 2.5, 10), c(0, 3, -4)))
+
+  # below, at and above the number of distinct rows, up to the largest number of clusters
+  for (k in c(1, 2, 3, 4, 5, 28)) {
+    for (s in 1:5) {
+      fit = KMeans_rcpp(x, k, fuzzy = TRUE, seed = s)
+      testthat::expect_equal(anyDuplicated(fit$centroids) > 0, k > 3)
+
+      # no warning: the centroids are those of the fit
+      testthat::expect_silent(pred <- predict(fit, x))
+      testthat::expect_equal(pred, fit$clusters)
+      testthat::expect_silent(prob <- predict(fit, x, fuzzy = TRUE))
+      testthat::expect_equal(prob, fit$fuzzy_clusters)
+
+      # new rows: the first of the nearest centroids
+      d = sapply(seq_len(k), function(j) colSums((t(new) - fit$centroids[j, ])^2))
+      ref = apply(matrix(d, nrow(new)), 1, which.min)
+      prob = predict(fit, new, fuzzy = TRUE)
+      testthat::expect_true(all(prob >= 0 & prob <= 1))
+      testthat::expect_equal(rowSums(prob), rep(1, nrow(new)))
+      testthat::expect_equal(predict(fit, new[31, , drop = FALSE]), ref[31])
+
+      for (threads in c(1, 2, 4)) {
+        testthat::expect_equal(predict(fit, new, threads = threads), ref)
+        testthat::expect_identical(predict(fit, new, fuzzy = TRUE, threads = threads), prob)
+      }
+    }
+  }
+})
+
+
+testthat::test_that("predict_KMeans() gives a warning for duplicated centroids", {
+
+  x = matrix(c(0, 1, 4, 5), 4, 1)
+
+  testthat::expect_silent(pred <- predict_KMeans(x, matrix(c(5, 0), 2, 1)))
+  testthat::expect_equal(pred, c(2, 2, 1, 1))
+
+  # equal centroids: the first one gets the observations, and the probabilities of both are the same
+  equal = matrix(c(5, 0, 5), 3, 1)
+  testthat::expect_warning(pred <- predict_KMeans(x, equal), "duplicated rows")
+  testthat::expect_equal(pred, c(2, 2, 1, 1))
+  testthat::expect_warning(prob <- predict_KMeans(x, equal, fuzzy = TRUE), "duplicated rows")
+  testthat::expect_equal(prob[, 1], prob[, 3])
+  testthat::expect_equal(rowSums(prob), rep(1, 4))
+
+  # also if the centroids have the class of KMeans_arma(), where equal columns are no duplicates
+  arma = structure(cbind(c(5, 0), c(5, 0)), class = "k-means clustering")
+  testthat::expect_silent(pred <- predict_KMeans(cbind(x, x), arma))
+  testthat::expect_equal(pred, c(2, 2, 1, 1))
+  arma = structure(cbind(equal, equal), class = "k-means clustering")
+  testthat::expect_warning(predict_KMeans(cbind(x, x), arma), "duplicated rows")
+})
+
+
 testthat::test_that("the results equal the plain R reference", {
 
   empty = 0

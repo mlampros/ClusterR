@@ -601,6 +601,8 @@ KMeans_rcpp = function(data,
 #' @author Lampros Mouselimis
 #' @details
 #' This function takes the data and the output centroids and returns the clusters.
+#'
+#' If centroids are equal, the first of them receives the observations. The \emph{predict_KMeans} function then gives a warning.
 #' @export
 #' @examples
 #'
@@ -615,6 +617,19 @@ KMeans_rcpp = function(data,
 #' pr = predict_KMeans(dat, km$centroids, threads = 1)
 predict_KMeans = function(data, CENTROIDS, threads = 1, fuzzy = FALSE) {
 
+  res = assign_to_centroids(data, CENTROIDS, threads, fuzzy)
+
+  class(CENTROIDS) = NULL                                                  # set the class of the input 'CENTROIDS' to NULL otherwise the 'duplicated()' function might check it column-wise rather than row-wise
+  if (any(duplicated(CENTROIDS))) warning("The 'CENTROIDS' input matrix includes duplicated rows! Only the first of equal centroids receives observations", call. = F)
+
+  return(res)
+}
+
+
+# secondary function of 'predict_KMeans' and of the predict method: the centroids of a fit can be equal (more clusters than distinct rows)
+
+assign_to_centroids = function(data, CENTROIDS, threads, fuzzy) {
+
   if ('data.frame' %in% class(data)) data = as.matrix(data)
   if (!inherits(data, 'matrix')) stop('data should be either a matrix or a data frame')
   if (!is.matrix(CENTROIDS)) stop("CENTROIDS should be a matrix")
@@ -625,10 +640,6 @@ predict_KMeans = function(data, CENTROIDS, threads = 1, fuzzy = FALSE) {
 
   flag_non_finite = check_NaN_Inf(data)
   if (!flag_non_finite) stop("the data includes NaN's or +/- Inf values", call. = F)
-
-  if (!is.null(class(CENTROIDS))) class(CENTROIDS) = NULL                                                  # set the class of the input 'CENTROIDS' to NULL otherwise the 'duplicated()' function might check it column-wise rather than row-wise
-  flag_dups = duplicated(CENTROIDS)
-  if (sum(flag_dups) > 0) stop("The 'CENTROIDS' input matrix includes duplicated rows!", call. = F)
 
   res = validate_centroids(data = data,
                            init_centroids = CENTROIDS,
@@ -648,10 +659,10 @@ predict_KMeans = function(data, CENTROIDS, threads = 1, fuzzy = FALSE) {
 #' @export
 predict.KMeansCluster <- function(object, newdata, fuzzy = FALSE, threads = 1, ...) {
 
-  out <- predict_KMeans(newdata,
-                        CENTROIDS = object$centroids,
-                        threads = threads,
-                        fuzzy = fuzzy)
+  out <- assign_to_centroids(newdata,
+                             CENTROIDS = object$centroids,
+                             threads = threads,
+                             fuzzy = fuzzy)
   return(out)
 }
 
