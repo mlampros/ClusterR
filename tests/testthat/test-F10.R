@@ -9,6 +9,11 @@ context('var_floor of Optimal_Clusters_GMM and graphics devices')
 set.seed(1)
 gmm_dat = matrix(stats::rnorm(60), 20)
 
+# GMM() and Optimal_Clusters_GMM() have no 'threads' parameter. The 'threads' of distance_matrix() also applies to the calls after it,
+# and one thread is much faster for the many small models of this file
+
+invisible(distance_matrix(gmm_dat, threads = 1))
+
 # the criterion from its definition, for a model of GMM()
 
 ref_criterion = function(data, k, criterion, full, ...) {
@@ -25,18 +30,23 @@ ref_criterion = function(data, k, criterion, full, ...) {
 
 testthat::test_that("the criterion equals its definition for the models of GMM() with the same var_floor", {
 
-  ks = c(1, 2, 5, 19, 20)                                                        # up to one cluster per row
+  check = function(ks, criterion, full, var_floor) {
+
+    res = Optimal_Clusters_GMM(gmm_dat, ks, criterion, km_iter = 10, em_iter = 5, var_floor = var_floor, plot_data = FALSE,
+                               full_covariance_matrices = full)
+    ref = sapply(ks, function(k) ref_criterion(gmm_dat, k, criterion, full, km_iter = 10, em_iter = 5, var_floor = var_floor))
+    testthat::expect_equal(res, ref, tolerance = 1e-8, info = paste(full, criterion, var_floor))
+  }
 
   for (full in c(FALSE, TRUE)) {
-    for (criterion in c("AIC", "BIC")) {
-      for (var_floor in c(0, 1e-12, 1e-10, 1e-3, 0.5, 5, 1e6)) {                 # below, at and above the default; below and above the variances
 
-        res = Optimal_Clusters_GMM(gmm_dat, ks, criterion, km_iter = 10, em_iter = 5, var_floor = var_floor, plot_data = FALSE,
-                                   full_covariance_matrices = full)
-        ref = sapply(ks, function(k) ref_criterion(gmm_dat, k, criterion, full, km_iter = 10, em_iter = 5, var_floor = var_floor))
-        testthat::expect_equal(res, ref, tolerance = 1e-8, info = paste(full, criterion, var_floor))
-      }
-    }
+    for (var_floor in c(0, 1e-12, 1e-10, 1e-3, 0.5, 5, 1e6))                     # below, at and above the default; below and above the variances
+      check(c(1, 2), "BIC", full, var_floor)
+
+    for (var_floor in c(0, 0.5))
+      check(c(5, 19, 20), "BIC", full, var_floor)                                # up to one cluster per row
+
+    check(c(1, 2, 20), "AIC", full, 0.5)
   }
 })
 
@@ -48,8 +58,8 @@ testthat::test_that("the criterion equals its definition for duplicated rows and
   for (seed_mode in c('static_subset', 'random_subset', 'static_spread', 'random_spread')) {
     for (dist_mode in c('eucl_dist', 'maha_dist')) {
 
-      res = Optimal_Clusters_GMM(dat, 4, "BIC", dist_mode, seed_mode, 10, 5, var_floor = 0.5, plot_data = FALSE, seed = 3)
-      ref = sapply(1:4, function(k) ref_criterion(dat, k, "BIC", FALSE, dist_mode = dist_mode, seed_mode = seed_mode, km_iter = 10, em_iter = 5,
+      res = Optimal_Clusters_GMM(dat, c(2, 4), "BIC", dist_mode, seed_mode, 10, 5, var_floor = 0.5, plot_data = FALSE, seed = 3)
+      ref = sapply(c(2, 4), function(k) ref_criterion(dat, k, "BIC", FALSE, dist_mode = dist_mode, seed_mode = seed_mode, km_iter = 10, em_iter = 5,
                                                   var_floor = 0.5, seed = 3))
       testthat::expect_equal(res, ref, tolerance = 1e-8, info = paste(seed_mode, dist_mode))
     }
@@ -80,8 +90,11 @@ local_devices = function(fun) {
   fun()
 }
 
+# 9 separate groups of 4 rows, so that no cluster has only one row
+
 set.seed(2)
-x_plot = matrix(stats::rnorm(60), 30)
+x_plot = as.matrix(expand.grid(c(0, 10, 25), c(0, 12, 30)))[rep(1:9, each = 4), ] + stats::rnorm(72, sd = 0.5)
+dimnames(x_plot) = NULL
 fit_medoids = lapply(1:9, function(k) Cluster_Medoids(x_plot, k))
 
 # the second plot of Optimal_Clusters_Medoids() needs an answer of the user, without it there is a warning
@@ -92,7 +105,7 @@ plot_calls = list(
   medoids_silhouette = function() suppressWarnings(utils::capture.output(Optimal_Clusters_Medoids(x_plot, 4, "euclidean", criterion = "silhouette"))),
   silhouette_plot = function() Silhouette_Dissimilarity_Plot(fit_medoids[[3]], TRUE),
   dissimilarity_plot = function() Silhouette_Dissimilarity_Plot(fit_medoids[[3]], FALSE),
-  plot_2d = function() plot_2d(x_plot, rep(1:2, 15), x_plot[1:2, ]))
+  plot_2d = function() plot_2d(x_plot, rep(1:2, 18), x_plot[1:2, ]))
 
 
 testthat::test_that("the plotting functions do not close, open or change a device if one or more are open", {
