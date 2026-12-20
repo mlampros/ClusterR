@@ -1244,7 +1244,7 @@ cost_clusters_from_dissim_medoids = function(data, medoids) {
 
 #' Partitioning around medoids
 #'
-#' @param data matrix or data frame. The data parameter can be also a dissimilarity matrix, where the main diagonal equals 0.0 and the number of rows equals the number of columns
+#' @param data matrix or data frame. The data parameter can be also a dissimilarity matrix, where the main diagonal equals 0.0 and the number of rows equals the number of columns. Any other matrix, also a square one, is clustered by the distances of its rows
 #' @param clusters the number of clusters
 #' @param distance_metric a string specifying the distance method. One of,  \emph{euclidean},  \emph{manhattan},  \emph{chebyshev},  \emph{canberra},  \emph{braycurtis},  \emph{pearson_correlation},  \emph{simple_matching_coefficient},  \emph{minkowski},  \emph{hamming},  \emph{jaccard_coefficient},  \emph{Rao_coefficient},  \emph{mahalanobis}, \emph{cosine}
 #' @param minkowski_p a numeric value specifying the minkowski parameter in case that distance_metric = "minkowski"
@@ -1613,7 +1613,7 @@ Optimal_Clusters_Medoids = function(data, max_clusters, distance_metric, criteri
     stop("clara_sample_size should be a numeric value greater than 0.0 and less than or equal to 1.0")
   if ((clara_samples > 0 && clara_sample_size == 0.0) || (clara_samples == 0 && clara_sample_size > 0.0))
     stop("to run clustering for large applications (clara) both 'clara_samples' and 'clara_sample_size' should be greater than 0")
-  if (clara_samples > 0 && clara_sample_size > 0.0 && sum(diag(data)) == 0.0 && nrow(data) == ncol(data))
+  if (clara_samples > 0 && clara_sample_size > 0.0 && nrow(data) == ncol(data) && isTRUE(all(diag(data) == 0.0)))
     stop("a dissimilarity matrix is only allowed for the 'Cluster_Medoids' function")
 
   if (length(max_clusters) != 1) plot_clusters = FALSE                       # set "plot_clusters" to FALSE if the "max_clusters" parameter is not of length 1

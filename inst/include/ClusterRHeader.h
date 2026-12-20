@@ -2616,7 +2616,7 @@ namespace clustR {
 
 
 
-      // secondary function used in 'ClusterMedoids'
+      // cost and labels after the swap of a medoid with a non-medoid [ not used in 'ClusterMedoids' anymore, kept for packages that use this header ]
       //
 
       arma::field<arma::rowvec> field_cm_inner(arma::uvec& copy_medoids, arma::uvec& non_medoids, arma::mat& data, unsigned int i, unsigned int j) {
@@ -2653,13 +2653,94 @@ namespace clustR {
 
 
 
-      // the 'ClusterMedoids' function should accept either a matrix or a dissimilarity matrix
-      // the dissimilarity matrix in comparison to a single matrix will have nrows == ncols AND diagonal == 0.0 [ it should be also a matrix ]
+      // secondary function used in 'ClusterMedoids': the smallest and the second smallest dissimilarity of each row to the medoids,
+      // and the position of the smallest one in 'medoids' [ the first position in case of ties ]
+      //
+
+      void nearest_two_medoids(const arma::mat& data, const arma::uvec& medoids, arma::rowvec& first, arma::rowvec& second, arma::uvec& position) {
+
+        first.set_size(data.n_rows);
+        second.set_size(data.n_rows);
+        position.zeros(data.n_rows);
+
+        first.fill(arma::datum::inf);
+        second.fill(arma::datum::inf);
+
+        for (arma::uword m = 0; m < medoids.n_elem; m++) {
+
+          const double* dissim = data.colptr(medoids[m]);
+
+          for (arma::uword f = 0; f < data.n_rows; f++) {
+
+            if (dissim[f] < first[f]) {
+
+              second[f] = first[f];
+              first[f] = dissim[f];
+              position[f] = m;
+            }
+
+            else if (dissim[f] < second[f]) {
+
+              second[f] = dissim[f];
+            }
+          }
+        }
+      }
+
+
+
+      // secondary function used in 'ClusterMedoids': the position of the first medoid whose replacement by 'candidate' gives a cost
+      // below 'current_cost', or -1 [ it runs in a parallel region: it only writes to 'tmp_cost' and does not throw ]
+      //
+
+      int first_improving_swap(const arma::mat& data, arma::uword candidate, arma::uword num_medoids, const arma::rowvec& first, const arma::rowvec& second,
+                               const arma::uvec& position, double current_cost, arma::rowvec& tmp_cost) {
+
+        const double* dissim = data.colptr(candidate);
+
+        for (arma::uword j = 0; j < num_medoids; j++) {
+
+          for (arma::uword f = 0; f < data.n_rows; f++) {
+
+            double without_j = (position[f] == j) ? second[f] : first[f];
+
+            tmp_cost[f] = (dissim[f] < without_j) ? dissim[f] : without_j;
+          }
+
+          if (arma::accu(tmp_cost) < current_cost) { return static_cast<int>(j); }
+        }
+
+        return -1;
+      }
+
+
+
+      // a dissimilarity matrix is square and its diagonal is 0.0. Rounding errors in the diagonal are allowed if the matrix is symmetric, for instance in
+      // 1 - tcrossprod(x). Empty data is not raw data either, because there are no distances to calculate
+      //
+
+      bool is_dissimilarity(const arma::mat& data) {
+
+        if (data.is_empty()) { return true; }
+
+        if (data.n_rows != data.n_cols) { return false; }
+
+        double max_diag = arma::abs(data.diag()).max();
+
+        if (max_diag == 0.0) { return true; }
+
+        return max_diag <= 1.0e-6 * arma::abs(data).max() && data.is_symmetric(1.0e-6);
+      }
+
+
+
+      // the 'ClusterMedoids' function should accept either a matrix or a dissimilarity matrix [ see 'is_dissimilarity' ]
+      // 'raw_data' = true means that the input is never a dissimilarity matrix. The input matrix is not modified, because it can be the memory of an R object
       // Be aware this function is not the exact but the "approximate partition around medoids" algorithm
       //
 
-      Rcpp::List ClusterMedoids(arma::mat& data, int clusters, std::string method, double minkowski_p = 1.0, int threads = 1, bool verbose = false, bool swap_phase = false,
-                                bool fuzzy = false, int seed = 1) {
+      Rcpp::List ClusterMedoids(arma::mat& data_input, int clusters, std::string method, double minkowski_p = 1.0, int threads = 1, bool verbose = false, bool swap_phase = false,
+                                bool fuzzy = false, int seed = 1, bool raw_data = false) {
 
         #ifdef _OPENMP
         omp_set_num_threads(threads);
@@ -2667,16 +2748,18 @@ namespace clustR {
 
         set_seed(seed);             // R's RNG
 
-        bool flag_dissim_mat = true;
+        if (data_input.is_empty()) { Rcpp::stop("the data should have at least one row and one column"); }
 
-        double sum_diag = arma::accu(data.diag());
+        bool flag_dissim_mat = !raw_data && is_dissimilarity(data_input);
 
-        if (data.n_rows != data.n_cols && sum_diag != 0.0) {
+        arma::mat data_dissim;
 
-          data = dissim_mat(data, method, minkowski_p, true, true, threads, 1.0e-6);
+        if (!flag_dissim_mat) {
 
-          flag_dissim_mat = false;
+          data_dissim = dissim_mat(data_input, method, minkowski_p, true, true, threads, 1.0e-6);
         }
+
+        arma::mat& data = flag_dissim_mat ? data_input : data_dissim;
 
         arma::vec sum_first = arma::conv_to< arma::vec >::from(arma::sum(data, 0));
 
@@ -2773,79 +2856,79 @@ namespace clustR {
 
           if (verbose && threads > 1) { Rcpp::Rcout << " " << std::endl; Rcpp::Rcout << "NOTE: verbose is disabled in swap phase when threads > 1" << std::endl; }
 
-          unsigned int i,j;
+          // Each non-medoid is tested in turn and the first improving swap is applied at once. The threads only test a block of the next non-medoids against the
+          // current medoids. The first improving one is then applied by the main thread and the non-medoids after it are tested again, therefore the result
+          // does not depend on the number of threads. The blocks grow as long as there is no swap.
 
-          #ifdef _OPENMP
-          #pragma omp parallel for schedule(static) shared(end_indices_vec, end_cost_vec, initial_cost, data, non_medoids, swap_medoids, threads, verbose, Rcpp::Rcout) private(i,j)
-          #endif
-          for (i = 0; i < non_medoids.n_elem; i++) {
+          arma::rowvec first, second;
 
-            for (j = 0; j < swap_medoids.n_elem; j++) {
+          arma::uvec position;
 
-              arma::uvec copy_medoids(swap_medoids.n_elem);
+          nearest_two_medoids(data, swap_medoids, first, second, position);
 
-              for (unsigned int cm = 0; cm < swap_medoids.n_elem; cm++) {
+          const arma::uword max_block = (threads > 1) ? 64 * static_cast<arma::uword>(threads) : 1;
 
-                #ifdef _OPENMP
-                #pragma omp atomic read
-                #endif
-                copy_medoids(cm) = swap_medoids(cm);
-              }
+          arma::uword start = 0, block = std::max(threads, 1);
 
-              arma::field<arma::rowvec> unl_field = field_cm_inner(copy_medoids, non_medoids, data, i, j);
+          std::vector<int> swap_position(max_block, -1);
 
-              arma::rowvec tmp_min_cost = unl_field(0,0);
-              arma::rowvec tmp_clusters = unl_field(1,0);
-              arma::rowvec new_cost_vec = unl_field(2,0);
+          std::vector<arma::rowvec> tmp_cost(std::max(threads, 1), arma::rowvec(data.n_rows));       // one vector per thread
 
-              double new_cost = new_cost_vec(0);
+          while (start < non_medoids.n_elem) {
 
-              if (new_cost < initial_cost) {
+            const arma::uword len = std::min(block, non_medoids.n_elem - start);
 
-                #ifdef _OPENMP
-                #pragma omp atomic write
-                #endif
-                initial_cost = new_cost;
+            arma::uword i;
 
-                if (verbose && threads == 1) {
+            #ifdef _OPENMP
+            #pragma omp parallel for schedule(static) if(len > 1) shared(data, non_medoids, swap_medoids, first, second, position, initial_cost, tmp_cost, swap_position, start) private(i)
+            #endif
+            for (i = 0; i < len; i++) {
 
-                  int sw_md, no_md;
+              int thread_id = 0;
 
-                  #ifdef _OPENMP
-                  #pragma omp atomic read
-                  #endif
-                  sw_md = swap_medoids(j);
+              #ifdef _OPENMP
+              thread_id = omp_get_thread_num();
+              #endif
 
-                  #ifdef _OPENMP
-                  #pragma omp atomic read
-                  #endif
-                  no_md = non_medoids(i);
-
-                  Rcpp::Rcout << "swap of medoid " << sw_md + 1 << " with the non-medoid " << no_md + 1 << ". Current dissimilarity of the swap phase --> " << new_cost << std::endl;
-                }
-
-                #ifdef _OPENMP
-                #pragma omp atomic write
-                #endif
-                swap_medoids(j) = non_medoids(i);
-
-                for (unsigned int a_VEC = 0; a_VEC < tmp_min_cost.n_elem; a_VEC++) {
-
-                  #ifdef _OPENMP
-                  #pragma omp atomic write
-                  #endif
-                  end_cost_vec(a_VEC) = tmp_min_cost(a_VEC);
-                }
-
-                for (unsigned int e_VEC = 0; e_VEC < tmp_clusters.n_elem; e_VEC++) {
-
-                  #ifdef _OPENMP
-                  #pragma omp atomic write
-                  #endif
-                  end_indices_vec(e_VEC) = tmp_clusters(e_VEC);
-                }
-              }
+              swap_position[i] = first_improving_swap(data, non_medoids[start + i], swap_medoids.n_elem, first, second, position, initial_cost, tmp_cost[thread_id]);
             }
+
+            arma::uword idx = 0;
+
+            while (idx < len && swap_position[idx] < 0) { idx++; }
+
+            if (idx == len) {                                      // no swap in this block
+
+              start += len;
+
+              block = std::min(2 * block, max_block);
+
+              continue;
+            }
+
+            const arma::uword new_medoid = non_medoids(start + idx);
+
+            const arma::uword old_medoid = swap_medoids(swap_position[idx]);
+
+            swap_medoids(swap_position[idx]) = new_medoid;
+
+            nearest_two_medoids(data, swap_medoids, first, second, position);
+
+            end_cost_vec = first;
+
+            initial_cost = arma::accu(end_cost_vec);
+
+            for (arma::uword f = 0; f < end_indices_vec.n_elem; f++) { end_indices_vec(f) = swap_medoids(position(f)); }
+
+            if (verbose && threads == 1) {
+
+              Rcpp::Rcout << "swap of medoid " << old_medoid + 1 << " with the non-medoid " << new_medoid + 1 << ". Current dissimilarity of the swap phase --> " << initial_cost << std::endl;
+            }
+
+            start += idx + 1;
+
+            block = std::max(threads, 1);
           }
 
           if (verbose) { Rcpp::Rcout << " " << std::endl; Rcpp::Rcout << " ================================================== " << std::endl; Rcpp::Rcout << " --- end of swap phase ---> " << " dissimilarity: " << initial_cost << std::endl; Rcpp::Rcout << " ================================================== " << std::endl;}
@@ -2855,21 +2938,15 @@ namespace clustR {
 
         arma::rowvec true_idxs = arma::regspace<arma::rowvec>(0, 1, end_idxs.n_elem - 1);
 
-        unsigned int item, item_1;
+        for (unsigned int item = 0; item < end_indices_vec.n_elem; item++) {
 
-        #ifdef _OPENMP
-        #pragma omp parallel for collapse(2) shared(end_indices_vec, true_idxs, end_idxs) private(item, item_1)
-        #endif
-        for (item = 0; item < end_indices_vec.n_elem; item++) {
-
-          for (item_1 = 0; item_1 < end_idxs.n_elem; item_1++) {
+          for (unsigned int item_1 = 0; item_1 < end_idxs.n_elem; item_1++) {
 
             if (end_indices_vec(item) == end_idxs(item_1)) {
 
-              #ifdef _OPENMP
-              #pragma omp atomic write
-              #endif
               end_indices_vec(item) = true_idxs(item_1);
+
+              break;                                               // the new label must not be compared with the medoid indices again
             }
           }
         }
@@ -3118,15 +3195,13 @@ namespace clustR {
 
           arma::mat tmp_dat = data.rows(clr_split);                                                                                         // use sample data for ClusterMedoids
 
-          arma::mat copy_dat = tmp_dat;
-
-          Rcpp::List clM_sblist = ClusterMedoids(tmp_dat, clusters, method, minkowski_p, threads, false, swap_phase, false, iter_seed);    // the 'seed' here for 'ClusterMedoids' is 'iter_seed' but it will be removed in version 1.4.0 (deprecation warning)
+          Rcpp::List clM_sblist = ClusterMedoids(tmp_dat, clusters, method, minkowski_p, threads, false, swap_phase, false, iter_seed, true);    // the sample is always raw data; the 'seed' here for 'ClusterMedoids' is 'iter_seed' but it will be removed in version 1.4.0 (deprecation warning)
 
           double local_dissim = Rcpp::as<double> (clM_sblist["cost"]);
 
           arma::uvec local_medoids = Rcpp::as<arma::uvec> (clM_sblist["medoids"]);
 
-          arma::mat tmp_glob = dissim_MEDOIDS(data, method, copy_dat.rows(local_medoids), minkowski_p , threads, 1.0e-6);                  // use all data to calculate global dissimilarity
+          arma::mat tmp_glob = dissim_MEDOIDS(data, method, tmp_dat.rows(local_medoids), minkowski_p , threads, 1.0e-6);                  // use all data to calculate global dissimilarity
 
           double global_dissimil = 0.0;
 
@@ -3313,6 +3388,17 @@ namespace clustR {
 
         Rcpp::List medoids_object(LEN_max_clust);
 
+        arma::mat data_dissim;
+
+        bool use_dissim = !clara && arma::any(iter_clust != 1) && !is_dissimilarity(data);
+
+        if (use_dissim) {                   // calculate the distances once for all numbers of clusters
+
+          data_dissim = dissim_mat(data, method, minkowski_p, true, true, threads, 1.0e-6);
+        }
+
+        arma::mat& data_medoids = use_dissim ? data_dissim : data;
+
         if (verbose) { Rcpp::Rcout << " " << std::endl; }
 
         for (int iter = 0; iter < LEN_max_clust; iter++) {
@@ -3327,7 +3413,7 @@ namespace clustR {
 
             if (!clara) {
 
-              Rcpp::List cm_out = ClusterMedoids(data, iter_clust(iter), method, minkowski_p, threads, false, swap_phase, false);
+              Rcpp::List cm_out = ClusterMedoids(data_medoids, iter_clust(iter), method, minkowski_p, threads, false, swap_phase, false);
 
               Rcpp::List tmp_split = split_rcpp_lst(cm_out);
 

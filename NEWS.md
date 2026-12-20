@@ -11,6 +11,10 @@
   * models with many columns and small (or large) variances no longer stop with an error about the determinant, or return infinite log-likelihoods
   * covariances that are not positive definite, and negative weights, are now an error
 * The `predict_GMM()` function is faster for diagonal covariance matrices.
+* I fixed the k-medoids functions `Cluster_Medoids()`, `Clara_Medoids()` and `Optimal_Clusters_Medoids()`. Results can change:
+  * square data with a diagonal that is not 0 was used as a dissimilarity matrix. In `Clara_Medoids()` this also happened if a sample had as many rows as the data has columns. The distances between the rows are now calculated
+  * data that is not square no longer ends the R session if its diagonal sums to 0
+  * with more than one thread the clusters could differ from run to run, and some rows could get a wrong label. Every number of threads now gives the result of one thread
 
 
 ## ClusterR 1.3.7

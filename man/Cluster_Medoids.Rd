@@ -17,7 +17,7 @@ Cluster_Medoids(
 )
 }
 \arguments{
-\item{data}{matrix or data frame. The data parameter can be also a dissimilarity matrix, where the main diagonal equals 0.0 and the number of rows equals the number of columns}
+\item{data}{matrix or data frame. The data parameter can be also a dissimilarity matrix, where the main diagonal equals 0.0 and the number of rows equals the number of columns. Any other matrix, also a square one, is clustered by the distances of its rows}
 
 \item{clusters}{the number of clusters}
 
