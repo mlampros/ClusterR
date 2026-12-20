@@ -9,3 +9,9 @@
 ^\.Rproj\.user$
 ^\.vscode$
 ^.Rhistory$
+^CLAUDE\.md$
+^FINDINGS\.md$
+^PERF_BASELINE\.md$
+^REFACTOR\.md$
+^REVIEW\.md$
+^\.claude$
