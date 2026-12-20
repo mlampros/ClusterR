@@ -1064,7 +1064,7 @@ Optimal_Clusters_KMeans = function(data,
 #' @param early_stop_iter continue that many iterations after calculation of the best within-cluster-sum-of-squared-error
 #' @param verbose either TRUE or FALSE, indicating whether progress is printed during clustering
 #' @param CENTROIDS a matrix of initial cluster centroids. The rows of the CENTROIDS matrix should be equal to the number of clusters and the columns should be equal to the columns of the data
-#' @param tol a float number. If, in case of an iteration (iteration > 1 and iteration < max_iters) 'tol' is greater than the squared norm of the centroids, then kmeans has converged
+#' @param tol a float number. The algorithm stops if the norm of the change of the centroids in one iteration is smaller than 'tol'
 #' @param tol_optimal_init tolerance value for the 'optimal_init' initializer. The higher this value is, the far appart from each other the centroids are.
 #' @param seed integer value for random number generator (RNG)
 #' @return a list with the following attributes: centroids, WCSS_per_cluster, best_initialization, iters_per_initialization

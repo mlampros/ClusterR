@@ -1390,6 +1390,8 @@ namespace clustR {
 
           arma::mat previous_centroids = update_centroids;
 
+          arma::rowvec cluster_counts(clusters, arma::fill::zeros);              // observations per centroid over all batches of an initialization, so that the learning rate 'eta' decreases
+
           arma::mat output_centroids;
 
           arma::rowvec output_SSE;
@@ -1421,8 +1423,6 @@ namespace clustR {
               CLUSTERS(j) = tmp_idx;
             }
 
-            arma::rowvec cluster_counts(clusters, arma::fill::zeros);
-
             double eta = 0.0;
 
             for (unsigned int k = 0; k < batch_data.n_rows; k++) {
@@ -1438,7 +1438,9 @@ namespace clustR {
               update_centroids.row(idx) = tmp_row;
             }
 
-            double tmp_norm = squared_norm(previous_centroids - update_centroids);
+            double tmp_norm = squared_norm(previous_centroids - update_centroids);                                        // change of the centroids in this iteration
+
+            previous_centroids = update_centroids;
 
             double calc_cost = arma::accu(total_SSE);
 
