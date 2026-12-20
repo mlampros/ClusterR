@@ -93,11 +93,100 @@ testthat::test_that("predict_Medoids() gives an error if the covariance of the n
   x = matrix(rnorm(60), 20, 3)
 
   testthat::expect_length(predict_Medoids(x[0, ], x[1:2, ], "mahalanobis")$clusters, 0)
-  testthat::expect_error(suppressWarnings(predict_Medoids(x[1:2, ], x[c(13, 15, 20), ], "mahalanobis")), "singular")
 
   for (n in c(4, 5, 20)) {                                                          # more rows than columns
     ref = ref_dist(x[1:n, ], x[1:3, ], "mahalanobis", covariance = stats::cov(x[1:n, ]))
     testthat::expect_equal(predict_Medoids(x[1:n, ], x[1:3, ], "mahalanobis")$dissimilarity, sum(apply(ref, 1, min)), info = paste(n))
+  }
+})
+
+
+testthat::test_that("predict_Medoids() with as many rows as columns, or fewer, uses the pseudo-inverse of the covariance", {
+
+  # n rows of rank n - 1: the squared distance of two different rows is 2 * (n - 1). The constant columns make the covariance exactly singular
+
+  set.seed(1)
+  x = matrix(rnorm(60), 20, 3)
+
+  for (n in 2:3) {
+
+    y = x[1:n, ]
+    y[, n:3] = 0
+    testthat::expect_warning(res <- predict_Medoids(y, y[1, , drop = FALSE], "mahalanobis"), "pseudo-inverse")
+    testthat::expect_equal(res$clusters, rep(1, n), info = paste(n))
+    testthat::expect_equal(res$dissimilarity, (n - 1) * sqrt(2 * (n - 1)), info = paste(n))
+
+    res = suppressWarnings(predict_Medoids(y, y, "mahalanobis", threads = 2))
+    testthat::expect_equal(res$clusters, 1:n, info = paste(n))
+    testthat::expect_equal(res$dissimilarity, 0, info = paste(n))
+  }
+})
+
+
+testthat::test_that("a row is predicted from its defined mahalanobis distances, and only a row without one is an error", {
+
+  # an invalid inverse (negative diagonal) gives NaN distances on every computer
+
+  set.seed(2)
+  x = matrix(rnorm(80), 40, 2)
+  fit = Cluster_Medoids(x, 3, "mahalanobis")
+  new = matrix(rnorm(400), 200, 2)
+
+  fit$inv_cov = diag(c(1, -1))
+  squared = sapply(1:3, function(j) (new[, 1] - fit$medoids[j, 1])^2 - (new[, 2] - fit$medoids[j, 2])^2)
+  defined = rowSums(squared >= 0)
+  testthat::expect_setequal(defined, 0:3)
+
+  nearest = function(rows) apply(squared[rows, , drop = FALSE], 1, function(r) which.min(ifelse(r < 0, NA, r)))
+
+  for (n_defined in 1:3) {                                                          # some, all but one, and all distances
+
+    rows = which(defined == n_defined)
+    testthat::expect_warning(pred <- predict(fit, new[rows, , drop = FALSE]), if (n_defined < 3) "some mahalanobis distances" else NA)
+    testthat::expect_equal(pred, nearest(rows), info = paste(n_defined))
+    testthat::expect_identical(suppressWarnings(predict(fit, new[rows, , drop = FALSE], threads = 4)), pred, info = paste(n_defined))
+  }
+
+  testthat::expect_error(predict(fit, new[which(defined == 0)[1], , drop = FALSE]), "singular")
+  testthat::expect_error(predict(fit, new), "singular")                             # one such row is enough
+
+  fit$inv_cov = -diag(2)                                                            # no row except a medoid has a defined distance
+  testthat::expect_equal(suppressWarnings(predict(fit, fit$medoids)), 1:3)
+  testthat::expect_error(predict(fit, new), "singular")
+})
+
+
+testthat::test_that("training rows get their fitted labels if the covariance of the training data is numerically singular", {
+
+  # the fit itself can be an error for such data, or end the process, so the results are saved after each fit
+
+  dependent = c(sum = "{ a = rnorm(50); b = rnorm(50); unname(cbind(a, b, a + b)) }",
+                one_more_column = "matrix(rnorm(110), 10, 11)",
+                more_columns = "matrix(rnorm(120), 10, 12)")
+
+  for (nam in names(dependent)) {
+
+    saved = tempfile(fileext = ".rds")
+
+    run_in_new_r(sprintf('
+      out = list()
+      for (s in 1:10) {
+        set.seed(s)
+        x = %s
+        for (f in c("Cluster_Medoids", if (s < 6) "Clara_Medoids")) {
+          fit = suppressWarnings(tryCatch(
+            if (f == "Cluster_Medoids") Cluster_Medoids(x, 3, "mahalanobis") else Clara_Medoids(x, 3, 1, 0.7, "mahalanobis"),
+            error = function(e) NULL))
+          if (is.null(fit)) next
+          pred = suppressWarnings(tryCatch(predict(fit, x), error = conditionMessage))
+          out[[paste(f, s)]] = list(predicted = pred, fitted = fit$clusters)
+          saveRDS(out, %s)
+        }
+      }', dependent[[nam]], deparse(saved)))
+
+    res = if (file.exists(saved)) readRDS(saved) else list()
+    different = Filter(function(fit) !isTRUE(all.equal(fit$predicted, fit$fitted)), res)
+    testthat::expect_identical(names(different), if (length(res) > 0) character(0) else NULL, info = nam)
   }
 })
 

@@ -3375,7 +3375,19 @@ namespace clustR {
 
         arma::mat tmp_dist = dissim_MEDOIDS(data, method, MEDOIDS, minkowski_p, threads, eps, inv_cov);
 
-        if (method == "mahalanobis" && tmp_dist.has_nan()) { Rcpp::stop("the mahalanobis distances can not be calculated, because the covariance matrix is singular"); }
+        if (method == "mahalanobis" && tmp_dist.has_nan()) {                                   // the inverse of a singular covariance can be invalid
+
+          for (arma::uword r = 0; r < tmp_dist.n_rows; r++) {
+
+            arma::rowvec dist_row = tmp_dist.row(r);
+
+            arma::uvec defined = arma::find(dist_row == dist_row);                             // a NaN is not equal to itself
+
+            if (defined.is_empty()) { Rcpp::stop("the mahalanobis distances can not be calculated, because the covariance matrix is singular"); }
+          }
+
+          Rcpp::warning("some mahalanobis distances can not be calculated, because the covariance matrix is singular. The clusters are based on the other distances");
+        }
 
         arma::mat fuz_out;
 
