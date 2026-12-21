@@ -254,6 +254,46 @@ namespace clustR {
 
 
 
+      // index of the next kmeans++ centroid: a row is drawn with a probability proportional to 'dist' (the squared distance to its nearest centroid)
+      // if no row has a positive distance (fewer distinct rows than centroids) it draws a row that is not used yet, or any row if all are used
+      //
+
+      int kmeans_pp_draw(const arma::rowvec& dist, const arma::uvec& used) {
+
+        arma::rowvec cum_sum = arma::cumsum(dist);
+        double total = cum_sum(cum_sum.n_elem - 1);
+        double r = arma::randu<double>();
+
+        if (total > 0.0 && std::isfinite(total)) {
+
+          int last = 0;
+
+          for (unsigned int j = 0; j < cum_sum.n_elem; j++) {
+
+            if (dist(j) > 0.0) {                                                                 // a row with a distance of 0 equals a centroid
+              last = j;
+              if (cum_sum(j) > r * total) {
+                break;
+              }
+            }
+          }
+
+          return last;
+        }
+
+        arma::uvec candidates = arma::find(used == 0);
+
+        if (candidates.n_elem == 0) {
+          candidates = arma::regspace<arma::uvec>(0, used.n_elem - 1);
+        }
+
+        arma::uword pos = static_cast<arma::uword>(r * candidates.n_elem);
+
+        return candidates(std::min<arma::uword>(pos, candidates.n_elem - 1));
+      }
+
+
+
       // kmeans++ algorithm to build initialization-centroids [ it works for 1:data.n_row-2 ]
       //
       // http://stackoverflow.com/questions/5466323/how-exactly-does-k-means-work
@@ -267,14 +307,21 @@ namespace clustR {
         centroid_data.fill(arma::datum::inf);                                                    // initialize a vector of Inf [ max. values ]
         arma::mat centroids(clusters, data.n_cols);                                              // save the end-centroids
         arma::mat medoids_vec(1, clusters);                                                      // in case of medoids
+        arma::uvec used(data.n_rows, arma::fill::zeros);                                         // 1 if the row is already a centroid
         arma::rowvec first = sample_vec(1, 0, data.n_rows - 1, false);                           // choose the first observation at random
-        arma::vec i_out = arma::regspace(0, data.n_rows - 1);
 
-        int idx = first(0);                                                                      // update idx in every iteration [ see line 'idx = j' line ]
+        int idx = first(0);                                                                      // the first observation is the first centroid
 
         for (int clust = 0; clust < clusters; clust++) {
 
+          if (clust > 0) {
+            idx = kmeans_pp_draw(centroid_data, used);                                           // the next centroids depend on the distance to the nearest centroid
+          }
+
+          used(idx) = 1;
+          medoids_vec(0, clust) = idx;                                                           // the output 'medoids' are the row-data-indices of the centroids
           arma::rowvec choose_row = data.row(idx);
+          centroids.row(clust) = choose_row;                                                     // add the centroids
           arma::rowvec tmp_dist(data.n_rows);
 
           for (unsigned int i = 0; i < data.n_rows; i++) {                                       // iterate over the data-rows and calculate the distance between centroid and data
@@ -285,42 +332,6 @@ namespace clustR {
           }
 
           centroid_data = tmp_dist;                                                              // at every iteration I overwrite the 'centroid_data' with the 'tmp_dist' values
-          arma::rowvec prob = tmp_dist / arma::sum(tmp_dist);
-          arma::rowvec cum_sum = arma::cumsum(prob);                                             // calculate the cumulative probability
-          // cum_sum = arma::unique(cum_sum);                                                    // in my previous code version of the 'kmeans_pp_init()' function I continued with the unique values, however this can reduce the size and give an error in the next lines (I expect it to be the same size as the 'i_out_subs' vector). It doesn't make any difference because I iterate over the 'cum_sum_subs' vector and see if '(cum_sum_subs(j) > r)', thus duplicated values will be just skipped
-          arma::rowvec rr = arma::conv_to< arma::rowvec >::from(arma::randu(cum_sum.n_elem));
-
-          double r = rr(0);                                                                      // pick a random value using the randu() function of armadillo
-
-          arma::vec i_out_subs(i_out);
-          arma::vec cum_sum_subs(cum_sum.n_elem);
-
-          for (unsigned int k = 0; k < cum_sum.n_elem; k++) {
-            cum_sum_subs(k) = cum_sum(k);
-          }
-
-          arma::mat data_subs(data);
-
-          if (clust > 0) {
-
-            arma::uvec subs_idx = arma::conv_to< arma::uvec >::from(medoids_vec.row(0));           // use the medoids to subset the cum_sum and the data before picking a new centroid
-            subs_idx = subs_idx.subvec(0, clust);                                                  // keep until the current iterations centroid-index
-            i_out_subs.shed_rows(subs_idx);
-            cum_sum_subs.shed_rows(subs_idx);
-            data_subs.shed_rows(subs_idx);
-          }
-
-          for (unsigned int j = 0; j < cum_sum_subs.n_elem; j++) {
-
-            if (cum_sum_subs(j) > r) {
-
-              idx = i_out_subs(j);                                                                    // update (overwrite) the 'idx'
-              centroids.row(clust) = arma::conv_to< arma::rowvec >::from(data_subs.row(j));           // add the centroids
-              medoids_vec.col(clust) = i_out_subs(j);                                                 // the output 'medoids' are also the output row-data-indices  [ they return the index of the centroids ]
-
-              break;
-            }
-          }
         }
 
         if (medoids) {
@@ -424,7 +435,12 @@ namespace clustR {
 
       Rcpp::NumericVector quantile_value(arma::rowvec x, int clusters) {
 
-        arma::vec IDX = arma::regspace<arma::vec>(0.0, arma::max(x) / (clusters - 1), 1.0);
+        arma::vec IDX(clusters, arma::fill::zeros);              // equally spaced probabilities from 0 to 1, one for each cluster
+
+        for (int k = 1; k < clusters; k++) {
+          IDX(k) = static_cast<double>(k) / (clusters - 1);
+        }
+
         Rcpp::Environment stats("package:stats");
         Rcpp::Function quantile = stats["quantile"];
         Rcpp::NumericVector ans(IDX.n_elem);
@@ -473,8 +489,7 @@ namespace clustR {
 
         for (int i = 0; i < sample_rows; i++) {
 
-          int tmp_val = floorf(std::abs(arma::accu(data.row(tmp_idx(0)) - data.row(tmp_idx(i)))) * 10000000.0) / 10000000;      // use floorf with a float number
-          vec(i) = tmp_val;
+          vec(i) = arma::accu(arma::abs(data.row(tmp_idx(0)) - data.row(tmp_idx(i))));
         }
 
         Rcpp::NumericVector tmp_rcpp = Rcpp::as<Rcpp::NumericVector>(Rcpp::wrap(vec));
@@ -485,7 +500,13 @@ namespace clustR {
         arma::rowvec vec_sorted = arma::conv_to< arma::rowvec >::from(vec1(vec_sort_idx));
         arma::rowvec idx1 = arma::conv_to< arma::rowvec >::from(tmp_idx(tmp_out));
         arma::rowvec idx1_sorted = arma::conv_to< arma::rowvec >::from(idx1(vec_sort_idx));
-        arma::rowvec vec_cumsum = arma::cumsum(vec_sorted) / arma::accu(vec_sorted);
+        arma::rowvec vec_cumsum = arma::cumsum(vec_sorted);
+        double total = vec_cumsum(vec_cumsum.n_elem - 1);
+
+        if (total > 0.0) {                                            // the sum is 0 if all sampled rows are identical
+          vec_cumsum /= total;
+        }
+
         arma::rowvec quant = Rcpp::as<arma::rowvec> (quantile_value(vec_cumsum, clusters));
         arma::uvec idx_out(clusters, arma::fill::zeros);              // medoids
 
@@ -755,7 +776,12 @@ namespace clustR {
             }
 
             for (int j = 0; j < clusters; j++) {
-              new_centroids.row(j) /= arma::as_scalar(num_obs(j));
+              if (num_obs(j) > 0) {
+                new_centroids.row(j) /= arma::as_scalar(num_obs(j));
+              }
+              else {
+                new_centroids.row(j) = conv.row(j);                    // an empty cluster keeps its previous centroid
+              }
             }
 
             double tmp_norm = squared_norm(conv - new_centroids);
@@ -1035,6 +1061,21 @@ namespace clustR {
       Rcpp::List SILHOUETTE_metric(arma::mat& data, arma::vec CLUSTER, Rcpp::List tmp_clust, Rcpp::List in_cluster_dist) {
 
         arma::vec unq_values = arma::unique(CLUSTER);
+
+        if (unq_values.n_elem < 2) {                                     // without a second cluster the silhouette widths are 0
+
+          Rcpp::List silhouet_zero(in_cluster_dist.size());
+
+          for (int i = 0; i < in_cluster_dist.size(); i++) {
+
+            Rcpp::NumericVector midl_inter = in_cluster_dist[i];
+
+            silhouet_zero[i] = Rcpp::NumericVector(midl_inter.size());
+          }
+
+          return silhouet_zero;
+        }
+
         arma::mat IDX = PERMUTATIONS_2D(unq_values.n_elem);
         Rcpp::List OUT_cluster_dist(IDX.n_rows);                         // calculate the average-outer-cluster-distances
 
@@ -1180,6 +1221,7 @@ namespace clustR {
           arma::uword unq_clust = arma::as_scalar(arma::unique(dat_iter_clust));
 
           arma::mat dat_iter_disim = Rcpp::as<arma::mat>(clust_disim[i]);                 // cluster-dissimilarities (based on indices), returns a matrix
+          if (idx_iter_clust.n_elem == 1) { dat_iter_disim.zeros(); }                     // a single member has no other members (0/0)
           double disim_avg_iter = arma::mean(dat_iter_disim.row(0));
 
           arma::rowvec dat_iter_silh = Rcpp::as<arma::rowvec>(clust_silh[i]);             // cluster-silhouette (based on indices), returns a vector
@@ -1348,6 +1390,8 @@ namespace clustR {
 
           arma::mat previous_centroids = update_centroids;
 
+          arma::rowvec cluster_counts(clusters, arma::fill::zeros);              // observations per centroid over all batches of an initialization, so that the learning rate 'eta' decreases
+
           arma::mat output_centroids;
 
           arma::rowvec output_SSE;
@@ -1379,8 +1423,6 @@ namespace clustR {
               CLUSTERS(j) = tmp_idx;
             }
 
-            arma::rowvec cluster_counts(clusters, arma::fill::zeros);
-
             double eta = 0.0;
 
             for (unsigned int k = 0; k < batch_data.n_rows; k++) {
@@ -1396,7 +1438,9 @@ namespace clustR {
               update_centroids.row(idx) = tmp_row;
             }
 
-            double tmp_norm = squared_norm(previous_centroids - update_centroids);
+            double tmp_norm = squared_norm(previous_centroids - update_centroids);                                        // change of the centroids in this iteration
+
+            previous_centroids = update_centroids;
 
             double calc_cost = arma::accu(total_SSE);
 
@@ -1679,71 +1723,35 @@ namespace clustR {
       //
       // formula for log-likelihood function : SEE "http://jonathantemplin.com/files/multivariate/mv12uga/mv12uga_section05.pdf", page 15 and 26
       //
-      // The predictions are based on centroids, covariance matrix and weights using the formulas and not on the log-likelihoods.
+      // All computations use the logarithm of the densities, because the densities and the determinants of high-dimensional data are often outside the range of a double.
+      // The 'eps' parameter is not used any more, it is kept so that existing calls of the two functions still compile.
       //
 
-      Rcpp::List predict_MGausDPDF(arma::mat data, arma::mat CENTROIDS, arma::mat COVARIANCE, arma::vec WEIGHTS, double eps = 1.0e-8) {
+      Rcpp::List predict_MGausDPDF(arma::mat data, arma::mat CENTROIDS, arma::mat COVARIANCE, arma::vec WEIGHTS, double /* eps */ = 1.0e-8) {
 
-        arma::mat gaus_mat(data.n_rows, WEIGHTS.n_elem, arma::fill::zeros);
+        arma::mat log_lik(data.n_rows, WEIGHTS.n_elem, arma::fill::zeros);
 
-        arma::mat gaus_mat_log_lik(data.n_rows, WEIGHTS.n_elem, arma::fill::zeros);
+        for (arma::uword i = 0; i < WEIGHTS.n_elem; i++) {
 
-        for (unsigned int i = 0; i < WEIGHTS.n_elem; i++) {
+          double log_determinant = 0.0;
 
-          arma::vec gaus_vec(data.n_rows, arma::fill::zeros);
+          arma::vec sq_dist(data.n_rows, arma::fill::zeros);                                           // squared mahalanobis distance of each row to the centroid
 
-          arma::vec gaus_vec_log(data.n_rows, arma::fill::zeros);
+          for (arma::uword f = 0; f < data.n_cols; f++) {
 
-          for (unsigned int j = 0; j < data.n_rows; j++) {
+            double variance = COVARIANCE(i,f);
 
-            double n = data.n_cols;
+            if (!(variance > 0.0)) { stop_covariance(i); }                                             // the negation is also true for NaN
 
-            arma::vec tmp_vec = (arma::conv_to< arma::vec >::from(data.row(j)) - arma::conv_to< arma::vec >::from(CENTROIDS.row(i)));
+            log_determinant += std::log(variance);
 
-            arma::mat tmp_cov_mt = arma::diagmat(arma::conv_to< arma::vec >::from(COVARIANCE.row(i)));
-
-            double tmp_determinant = arma::det(tmp_cov_mt);
-
-            //if (tmp_determinant <= 1.0e-8) {
-            if (tmp_determinant == 0.0) {
-
-              Rcpp::stop("the determinant is zero or approximately zero. The data might include highly correlated variables or variables with low variance");
-            }
-
-            double tmp_val = 1.0 / std::sqrt(std::pow(2.0 * arma::datum::pi, n) * tmp_determinant);               // use determinant to get a single value
-
-            double inner_likelih = 0.5 * (arma::as_scalar(tmp_vec.t() * INV_COV(arma::conv_to< arma::vec >::from(COVARIANCE.row(i))) * arma::conv_to< arma::mat >::from(tmp_vec)));
-
-            gaus_vec_log(j) = -(n / 2.0) * std::log(2.0 * arma::datum::pi) - (1.0 / 2.0) * (std::log(tmp_determinant)) - inner_likelih;
-
-            gaus_vec(j) = tmp_val * std::exp(-inner_likelih);
+            sq_dist += arma::square((data.col(f) - CENTROIDS(i,f)) / std::sqrt(variance));
           }
 
-          gaus_mat.col(i) = arma::as_scalar(WEIGHTS(i)) * gaus_vec;
-
-          gaus_mat_log_lik.col(i) = gaus_vec_log;
+          log_lik.col(i) = -0.5 * (data.n_cols * std::log(2.0 * arma::datum::pi) + log_determinant + sq_dist);
         }
 
-        arma::mat loglik1(data.n_rows, WEIGHTS.n_elem, arma::fill::zeros);
-
-        arma::rowvec loglik2(data.n_rows, arma::fill::zeros);
-
-        for (unsigned int j = 0; j < loglik1.n_rows; j++) {
-
-          arma::rowvec tmp_vec = arma::conv_to< arma::rowvec >::from(gaus_mat.row(j)) + eps;
-
-          tmp_vec /= arma::sum(tmp_vec);                                                               // normalize row-data to get probabilities
-
-          loglik1.row(j) = tmp_vec;                                                                    // assign probabilities
-
-          arma::uvec log_lik_label = arma::find(tmp_vec == arma::max(tmp_vec));
-
-          loglik2(j) = arma::as_scalar(log_lik_label(0));                                              // assign labels
-        }
-
-        return Rcpp::List::create( Rcpp::Named("Log_likelihood_raw") = gaus_mat_log_lik,
-                                   Rcpp::Named("cluster_proba") = loglik1,
-                                   Rcpp::Named("cluster_labels") = loglik2 );
+        return predict_from_log_lik(log_lik, WEIGHTS);
       }
 
 
@@ -1753,71 +1761,104 @@ namespace clustR {
       // This handles the case when GMM is fitted with full_covariance_matrices=TRUE
       //
 
-      Rcpp::List predict_MGausDPDF_full(arma::mat data, arma::mat CENTROIDS, arma::cube COVARIANCE, arma::vec WEIGHTS, double eps = 1.0e-8) {
+      Rcpp::List predict_MGausDPDF_full(arma::mat data, arma::mat CENTROIDS, arma::cube COVARIANCE, arma::vec WEIGHTS, double /* eps */ = 1.0e-8) {
 
-        arma::mat gaus_mat(data.n_rows, WEIGHTS.n_elem, arma::fill::zeros);
+        arma::mat log_lik(data.n_rows, WEIGHTS.n_elem, arma::fill::zeros);
 
-        arma::mat gaus_mat_log_lik(data.n_rows, WEIGHTS.n_elem, arma::fill::zeros);
+        for (arma::uword i = 0; i < WEIGHTS.n_elem; i++) {
 
-        for (unsigned int i = 0; i < WEIGHTS.n_elem; i++) {
+          arma::mat cov_mt = 0.5 * (COVARIANCE.slice(i) + COVARIANCE.slice(i).t());                    // remove an asymmetry due to rounding
 
-          arma::vec gaus_vec(data.n_rows, arma::fill::zeros);
+          arma::mat L, Z;
 
-          arma::vec gaus_vec_log(data.n_rows, arma::fill::zeros);
+          if (!cov_mt.is_finite() || !arma::chol(L, cov_mt, "lower")) { stop_covariance(i); }
 
-          // Extract the full covariance matrix for this Gaussian component
-          arma::mat tmp_cov_mt = COVARIANCE.slice(i);
+          double log_determinant = 2.0 * arma::accu(arma::log(L.diag()));
 
-          double tmp_determinant = arma::det(tmp_cov_mt);
+          arma::mat centered = data.t();
 
-          if (tmp_determinant == 0.0) {
+          centered.each_col() -= CENTROIDS.row(i).t();
 
-            Rcpp::stop("the determinant is zero or approximately zero. The data might include highly correlated variables or variables with low variance");
-          }
+          if (!arma::solve(Z, arma::trimatl(L), centered, arma::solve_opts::fast)) { stop_covariance(i); }
 
-          // Compute inverse of covariance matrix
-          arma::mat inv_cov_mt = arma::inv(tmp_cov_mt);
+          arma::vec sq_dist = arma::sum(arma::square(Z), 0).t();                                       // squared mahalanobis distance of each row to the centroid
 
-          for (unsigned int j = 0; j < data.n_rows; j++) {
-
-            double n = data.n_cols;
-
-            arma::vec tmp_vec = (arma::conv_to< arma::vec >::from(data.row(j)) - arma::conv_to< arma::vec >::from(CENTROIDS.row(i)));
-
-            double tmp_val = 1.0 / std::sqrt(std::pow(2.0 * arma::datum::pi, n) * tmp_determinant);
-
-            double inner_likelih = 0.5 * (arma::as_scalar(tmp_vec.t() * inv_cov_mt * tmp_vec));
-
-            gaus_vec_log(j) = -(n / 2.0) * std::log(2.0 * arma::datum::pi) - (1.0 / 2.0) * (std::log(tmp_determinant)) - inner_likelih;
-
-            gaus_vec(j) = tmp_val * std::exp(-inner_likelih);
-          }
-
-          gaus_mat.col(i) = arma::as_scalar(WEIGHTS(i)) * gaus_vec;
-
-          gaus_mat_log_lik.col(i) = gaus_vec_log;
+          log_lik.col(i) = -0.5 * (data.n_cols * std::log(2.0 * arma::datum::pi) + log_determinant + sq_dist);
         }
 
-        arma::mat loglik1(data.n_rows, WEIGHTS.n_elem, arma::fill::zeros);
+        return predict_from_log_lik(log_lik, WEIGHTS);
+      }
 
-        arma::rowvec loglik2(data.n_rows, arma::fill::zeros);
 
-        for (unsigned int j = 0; j < loglik1.n_rows; j++) {
+      // error for an invalid covariance matrix, 'i' is the (zero-based) index of the component
+      //
 
-          arma::rowvec tmp_vec = arma::conv_to< arma::rowvec >::from(gaus_mat.row(j)) + eps;
+      void stop_covariance(arma::uword i) {
 
-          tmp_vec /= arma::sum(tmp_vec);                                                               // normalize row-data to get probabilities
+        Rcpp::stop("the covariance matrix of component %d is not positive definite. The data might include highly correlated variables or variables with low variance", (int) (i + 1));
+      }
 
-          loglik1.row(j) = tmp_vec;                                                                    // assign probabilities
 
-          arma::uvec log_lik_label = arma::find(tmp_vec == arma::max(tmp_vec));
+      // probabilities and labels from the log-likelihood of each row (rows) for each component (columns). This is the softmax of 'log(weight) + log-likelihood'
+      //
 
-          loglik2(j) = arma::as_scalar(log_lik_label(0));                                              // assign labels
+      Rcpp::List predict_from_log_lik(arma::mat& log_lik, arma::vec& WEIGHTS) {
+
+        arma::uword k = WEIGHTS.n_elem;
+
+        arma::vec log_weights(k);
+
+        for (arma::uword i = 0; i < k; i++) {
+
+          if (!(WEIGHTS(i) >= 0.0) || !std::isfinite(WEIGHTS(i))) { Rcpp::stop("the weights must be finite and not negative"); }
+
+          log_weights(i) = std::log(WEIGHTS(i));                                                       // -Inf for a weight of 0, which gives a probability of 0
         }
 
-        return Rcpp::List::create( Rcpp::Named("Log_likelihood_raw") = gaus_mat_log_lik,
-                                   Rcpp::Named("cluster_proba") = loglik1,
-                                   Rcpp::Named("cluster_labels") = loglik2 );
+        arma::mat proba(log_lik.n_rows, k, arma::fill::zeros);
+
+        arma::rowvec labels(log_lik.n_rows, arma::fill::zeros);
+
+        for (arma::uword j = 0; j < log_lik.n_rows; j++) {
+
+          double max_val = -arma::datum::inf;
+
+          for (arma::uword i = 0; i < k; i++) {
+
+            double val = log_weights(i) + log_lik(j,i);
+
+            if (std::isnan(val)) { Rcpp::stop("the log-likelihood is not defined. The centroids might include missing values"); }
+
+            if (val > max_val) {                                                                       // the first component in case of ties
+
+              max_val = val;
+
+              labels(j) = i;
+            }
+          }
+
+          if (max_val == -arma::datum::inf) {                                                          // the squared distances to all components overflow: no component is preferred
+
+            proba.row(j).fill(1.0 / k);
+
+            continue;
+          }
+
+          double row_sum = 0.0;
+
+          for (arma::uword i = 0; i < k; i++) {
+
+            proba(j,i) = std::exp(log_weights(i) + log_lik(j,i) - max_val);                            // the largest value is 1, therefore the sum is at least 1
+
+            row_sum += proba(j,i);
+          }
+
+          proba.row(j) /= row_sum;
+        }
+
+        return Rcpp::List::create( Rcpp::Named("Log_likelihood_raw") = log_lik,
+                                   Rcpp::Named("cluster_proba") = proba,
+                                   Rcpp::Named("cluster_labels") = labels );
       }
 
 
@@ -1840,7 +1881,7 @@ namespace clustR {
 
           if (verbose) { Rcpp::Rcout << "iteration: " << i + 1 << "  num-clusters: " << max_clusters(i) << std::endl; }
 
-          Rcpp::List gmm = GMM_arma(data, max_clusters(i), dist_mode, seed_mode, km_iter, em_iter, false, var_floor = 1e-10, seed, full_covariance_matrices);
+          Rcpp::List gmm = GMM_arma(data, max_clusters(i), dist_mode, seed_mode, km_iter, em_iter, false, var_floor, seed, full_covariance_matrices);
 
           arma::mat loglik = Rcpp::as<arma::mat> (gmm[3]);
 
@@ -1915,6 +1956,38 @@ namespace clustR {
 
         double tmp_idx;
 
+        arma::rowvec tmp_idx1, tmp_idx2;                        // pair-wise deletion: the values of the two rows in the columns where both are finite
+
+        if (!flag_isfinite) {
+
+          arma::uword count = 0;
+
+          for (arma::uword f = 0; f < data.n_cols; f++) {
+
+            if (std::isfinite(data(i,f)) && std::isfinite(data1(j,f))) { count++; }         // replaced all "arma::is_finite(...)" with "std::isfinite(...)"  [ arma::is_finite() was deprecated - see NEWS.md package version 1.3.4 ]
+          }
+
+          if (count == 0) { return arma::datum::nan; }          // no shared column: the distance is not defined
+
+          tmp_idx1.set_size(count);                             // set the size once, because set_size() does not preserve the existing values
+
+          tmp_idx2.set_size(count);
+
+          arma::uword pos = 0;
+
+          for (arma::uword f = 0; f < data.n_cols; f++) {
+
+            if (std::isfinite(data(i,f)) && std::isfinite(data1(j,f))) {
+
+              tmp_idx1(pos) = data(i,f);
+
+              tmp_idx2(pos) = data1(j,f);
+
+              pos++;
+            }
+          }
+        }
+
         if (method == "euclidean") {
 
           if (flag_isfinite) {
@@ -1923,23 +1996,7 @@ namespace clustR {
 
           else {
 
-            arma::rowvec tmp_idx1;
-
-            int count = 1;
-
-            for (unsigned int f = 0; f < data.row(i).n_elem; f++) {
-
-              if (std::isfinite(data.row(i)(f)) && std::isfinite(data1.row(j)(f))) {         // replaced all "arma::is_finite(...)" with "std::isfinite(...)"  [ arma::is_finite() was deprecated - see NEWS.md package version 1.3.4 ]
-
-                tmp_idx1.set_size(count);
-
-                tmp_idx1(count - 1) = data.row(i)(f) - data1.row(j)(f);
-
-                count += 1;
-              }
-            }
-
-            tmp_idx = std::sqrt(arma::as_scalar(arma::accu(arma::square(tmp_idx1))));
+            tmp_idx = std::sqrt(arma::as_scalar(arma::accu(arma::square(tmp_idx1 - tmp_idx2))));
           }
         }
 
@@ -1951,23 +2008,7 @@ namespace clustR {
 
           else {
 
-            arma::rowvec tmp_idx1;
-
-            int count = 1;
-
-            for (unsigned int f = 0; f < data.row(i).n_elem; f++) {
-
-              if (std::isfinite(data.row(i)(f)) && std::isfinite(data1.row(j)(f))) {
-
-                tmp_idx1.set_size(count);
-
-                tmp_idx1(count - 1) = data.row(i)(f) - data1.row(j)(f);
-
-                count += 1;
-              }
-            }
-
-            tmp_idx = arma::as_scalar(arma::accu(arma::abs(tmp_idx1)));
+            tmp_idx = arma::as_scalar(arma::accu(arma::abs(tmp_idx1 - tmp_idx2)));
           }
         }
 
@@ -1979,62 +2020,25 @@ namespace clustR {
 
           else {
 
-            arma::rowvec tmp_idx1;
-
-            int count = 1;
-
-            for (unsigned int f = 0; f < data.row(i).n_elem; f++) {
-
-              if (std::isfinite(data.row(i)(f)) && std::isfinite(data1.row(j)(f))) {
-
-                tmp_idx1.set_size(count);
-
-                tmp_idx1(count - 1) = data.row(i)(f) - data1.row(j)(f);
-
-                count += 1;
-              }
-            }
-
-            tmp_idx = arma::as_scalar(arma::max(arma::abs(tmp_idx1)));
+            tmp_idx = arma::as_scalar(arma::max(arma::abs(tmp_idx1 - tmp_idx2)));
           }
         }
 
         else if (method == "canberra") {
 
-          if (flag_isfinite) {
+          tmp_idx = 0.0;
 
-            tmp_idx = arma::as_scalar(arma::accu(arma::abs((data.row(i) - data1.row(j)) + eps)/(arma::abs(data.row(i)) + arma::abs(data1.row(j)) + eps)));}       // added 'eps' otherwise rstudio crashes
+          arma::uword n_vals = flag_isfinite ? data.n_cols : tmp_idx1.n_elem;
 
-          else {
+          for (arma::uword f = 0; f < n_vals; f++) {
 
-            arma::rowvec tmp_idx1, tmp_idx2;
+            double x_val = flag_isfinite ? data.at(i,f) : tmp_idx1.at(f);
 
-            int count = 1;
+            double y_val = flag_isfinite ? data1.at(j,f) : tmp_idx2.at(f);
 
-            for (unsigned int f = 0; f < data.row(i).n_elem; f++) {
+            double denom = std::abs(x_val) + std::abs(y_val);
 
-              if (std::isfinite(data.row(i)(f)) && std::isfinite(data1.row(j)(f))) {
-
-                tmp_idx1.set_size(count);
-
-                tmp_idx2.set_size(count);
-
-                tmp_idx1(count - 1) = data.row(i)(f);
-
-                tmp_idx2(count - 1) = data1.row(j)(f);
-
-                count += 1;
-              }
-            }
-
-            if (!tmp_idx1.is_empty()) {
-
-              tmp_idx = arma::as_scalar(arma::accu(arma::abs((tmp_idx1 - tmp_idx2) + eps)/(arma::abs(tmp_idx1) + arma::abs(tmp_idx2) + eps)));}
-
-            else {
-
-              tmp_idx = arma::datum::nan;
-            }
+            if (denom > 0.0) { tmp_idx += std::abs(x_val - y_val) / denom; }                // a column where both values are 0 is skipped (0/0), as in stats::dist()
           }
         }
 
@@ -2046,34 +2050,7 @@ namespace clustR {
 
           else {
 
-            arma::rowvec tmp_idx1, tmp_idx2;
-
-            int count = 1;
-
-            for (unsigned int f = 0; f < data.row(i).n_elem; f++) {
-
-              if (std::isfinite(data.row(i)(f)) && std::isfinite(data1.row(j)(f))) {
-
-                tmp_idx1.set_size(count);
-
-                tmp_idx2.set_size(count);
-
-                tmp_idx1(count - 1) = data.row(i)(f);
-
-                tmp_idx2(count - 1) = data1.row(j)(f);
-
-                count += 1;
-              }
-            }
-
-            if (!tmp_idx1.is_empty()) {
-
-              tmp_idx = arma::as_scalar(arma::accu(arma::abs((tmp_idx1 - tmp_idx2)))/(arma::accu(arma::abs(tmp_idx1)) + arma::accu(arma::abs(tmp_idx2))));}
-
-            else {
-
-              tmp_idx = arma::datum::nan;
-            }
+            tmp_idx = arma::as_scalar(arma::accu(arma::abs((tmp_idx1 - tmp_idx2)))/(arma::accu(arma::abs(tmp_idx1)) + arma::accu(arma::abs(tmp_idx2))));
           }
         }
 
@@ -2085,34 +2062,7 @@ namespace clustR {
 
           else {
 
-            arma::rowvec tmp_idx1, tmp_idx2;
-
-            int count = 1;
-
-            for (unsigned int f = 0; f < data.row(i).n_elem; f++) {
-
-              if (std::isfinite(data.row(i)(f)) && std::isfinite(data1.row(j)(f))) {
-
-                tmp_idx1.set_size(count);
-
-                tmp_idx2.set_size(count);
-
-                tmp_idx1(count - 1) = data.row(i)(f);
-
-                tmp_idx2(count - 1) = data1.row(j)(f);
-
-                count += 1;
-              }
-            }
-
-            if (!tmp_idx1.is_empty()) {
-
-              tmp_idx = arma::as_scalar(1.0 - arma::cor(tmp_idx1, tmp_idx2));}
-
-            else {
-
-              tmp_idx = arma::datum::nan;
-            }
+            tmp_idx = arma::as_scalar(1.0 - arma::cor(tmp_idx1, tmp_idx2));
           }
         }
 
@@ -2124,34 +2074,7 @@ namespace clustR {
 
           else {
 
-            arma::rowvec tmp_idx1, tmp_idx2;
-
-            int count = 1;
-
-            for (unsigned int f = 0; f < data.row(i).n_elem; f++) {
-
-              if (std::isfinite(data.row(i)(f)) && std::isfinite(data1.row(j)(f))) {
-
-                tmp_idx1.set_size(count);
-
-                tmp_idx2.set_size(count);
-
-                tmp_idx1(count - 1) = data.row(i)(f);
-
-                tmp_idx2(count - 1) = data1.row(j)(f);
-
-                count += 1;
-              }
-            }
-
-            if (!tmp_idx1.is_empty()) {
-
-              tmp_idx = 1.0 - (arma::as_scalar(arma::accu(tmp_idx1 % tmp_idx2)) / (std::sqrt(arma::accu(arma::pow(tmp_idx1, 2.0))) * std::sqrt(arma::accu(arma::pow(tmp_idx2, 2.0)))));}
-
-            else {
-
-              tmp_idx = arma::datum::nan;
-            }
+            tmp_idx = 1.0 - (arma::as_scalar(arma::accu(tmp_idx1 % tmp_idx2)) / (std::sqrt(arma::accu(arma::pow(tmp_idx1, 2.0))) * std::sqrt(arma::accu(arma::pow(tmp_idx2, 2.0)))));
           }
         }
 
@@ -2179,50 +2102,22 @@ namespace clustR {
 
           else {
 
-            arma::rowvec tmp_idx1, tmp_idx2;
+            double a = eps;
+            double d = eps;
 
-            int count = 1;
+            for (unsigned int t = 0; t < tmp_idx1.n_elem; t++) {
 
-            for (unsigned int f = 0; f < data.row(i).n_elem; f++) {
+              if (tmp_idx1(t) == 1 && tmp_idx2(t) == 1) {
 
-              if (std::isfinite(data.row(i)(f)) && std::isfinite(data1.row(j)(f))) {
+                a += 1.0;}
 
-                tmp_idx1.set_size(count);
+              if (tmp_idx1(t) == 0 && tmp_idx2(t) == 0) {
 
-                tmp_idx2.set_size(count);
-
-                tmp_idx1(count - 1) = data.row(i)(f);
-
-                tmp_idx2(count - 1) = data1.row(j)(f);
-
-                count += 1;
+                d += 1.0;
               }
             }
 
-            if (!tmp_idx1.is_empty()) {
-
-              double a = eps;
-              double d = eps;
-
-              for (unsigned int t = 0; t < tmp_idx1.n_elem; t++) {
-
-                if (tmp_idx1(t) == 1 && tmp_idx2(t) == 1) {
-
-                  a += 1.0;}
-
-                if (tmp_idx1(t) == 0 && tmp_idx2(t) == 0) {
-
-                  d += 1.0;
-                }
-              }
-
-              tmp_idx = 1.0 - ((a + d) / tmp_idx1.n_elem);
-            }
-
-            else {
-
-              tmp_idx = arma::datum::nan;
-            }
+            tmp_idx = 1.0 - ((a + d) / tmp_idx1.n_elem);
           }
         }
 
@@ -2235,34 +2130,7 @@ namespace clustR {
 
           else {
 
-            arma::rowvec tmp_idx1, tmp_idx2;
-
-            int count = 1;
-
-            for (unsigned int f = 0; f < data.row(i).n_elem; f++) {
-
-              if (std::isfinite(data.row(i)(f)) && std::isfinite(data1.row(j)(f))) {
-
-                tmp_idx1.set_size(count);
-
-                tmp_idx2.set_size(count);
-
-                tmp_idx1(count - 1) = data.row(i)(f);
-
-                tmp_idx2(count - 1) = data1.row(j)(f);
-
-                count += 1;
-              }
-            }
-
-            if (!tmp_idx1.is_empty()) {
-
-              tmp_idx = std::pow(arma::as_scalar(arma::accu(arma::pow(arma::abs((tmp_idx1 -tmp_idx2)), minkowski_p))), 1.0 / minkowski_p);}
-
-            else {
-
-              tmp_idx = arma::datum::nan;
-            }
+            tmp_idx = std::pow(arma::as_scalar(arma::accu(arma::pow(arma::abs((tmp_idx1 - tmp_idx2)), minkowski_p))), 1.0 / minkowski_p);
           }
         }
 
@@ -2275,34 +2143,7 @@ namespace clustR {
 
           else {
 
-            arma::rowvec tmp_idx1, tmp_idx2;
-
-            int count = 1;
-
-            for (unsigned int f = 0; f < data.row(i).n_elem; f++) {
-
-              if (std::isfinite(data.row(i)(f)) && std::isfinite(data1.row(j)(f))) {
-
-                tmp_idx1.set_size(count);
-
-                tmp_idx2.set_size(count);
-
-                tmp_idx1(count - 1) = data.row(i)(f);
-
-                tmp_idx2(count - 1) = data1.row(j)(f);
-
-                count += 1;
-              }
-            }
-
-            if (!tmp_idx1.is_empty()) {
-
-              tmp_idx = arma::as_scalar(arma::accu(tmp_idx1 != tmp_idx2)/(tmp_idx1.n_elem * 1.0));}
-
-            else {
-
-              tmp_idx = arma::datum::nan;
-            }
+            tmp_idx = arma::as_scalar(arma::accu(tmp_idx1 != tmp_idx2)/(tmp_idx1.n_elem * 1.0));
           }
         }
 
@@ -2313,83 +2154,28 @@ namespace clustR {
 
         else if (method == "jaccard_coefficient") {                                                                                     // for binary data
 
-          if (flag_isfinite) {
+          double a = 0.0;                                       // both rows are 1
+          double bc = 0.0;                                      // one row is 1 and the other 0
 
-            double a = eps;
-            double b = eps;
-            double c = eps;
+          arma::uword n_vals = flag_isfinite ? data.n_cols : tmp_idx1.n_elem;
 
-            for (unsigned int t = 0; t < data.row(i).n_elem; t++) {
+          for (arma::uword t = 0; t < n_vals; t++) {
 
-              if (data.row(i)(t) == 1 && data1.row(j)(t) == 1) {
+            double x_val = flag_isfinite ? data(i,t) : tmp_idx1(t);
 
-                a += 1.0;}
+            double y_val = flag_isfinite ? data1(j,t) : tmp_idx2(t);
 
-              if (data.row(i)(t) == 1 && data1.row(j)(t) == 0) {
+            if (x_val == 1 && y_val == 1) {
 
-                b += 1.0;}
+              a += 1.0;}
 
-              if (data.row(i)(t) == 0 && data1.row(j)(t) == 1) {
+            if ((x_val == 1 && y_val == 0) || (x_val == 0 && y_val == 1)) {
 
-                c += 1.0;
-              }
-            }
-
-            tmp_idx = 1.0 - (a / (a + b + c));
-          }
-
-          else {
-
-            arma::rowvec tmp_idx1, tmp_idx2;
-
-            int count = 1;
-
-            for (unsigned int f = 0; f < data.row(i).n_elem; f++) {
-
-              if (std::isfinite(data.row(i)(f)) && std::isfinite(data1.row(j)(f))) {
-
-                tmp_idx1.set_size(count);
-
-                tmp_idx2.set_size(count);
-
-                tmp_idx1(count - 1) = data.row(i)(f);
-
-                tmp_idx2(count - 1) = data1.row(j)(f);
-
-                count += 1;
-              }
-            }
-
-            if (!tmp_idx1.is_empty()) {
-
-              double a = eps;
-              double b = eps;
-              double c = eps;
-
-              for (unsigned int t = 0; t < tmp_idx1.n_elem; t++) {
-
-                if (tmp_idx1(t) == 1 && tmp_idx2(t) == 1) {
-
-                  a += 1.0;}
-
-                if (tmp_idx1(t) == 1 && tmp_idx2(t) == 0) {
-
-                  b += 1.0;}
-
-                if (tmp_idx1(t) == 0 && tmp_idx2(t) == 1) {
-
-                  c += 1.0;
-                }
-              }
-
-              tmp_idx = 1.0 - (a / (a + b + c));
-            }
-
-            else {
-
-              tmp_idx = arma::datum::nan;
+              bc += 1.0;
             }
           }
+
+          tmp_idx = (a + bc > 0.0) ? bc / (a + bc) : 0.0;       // two rows without any 1 do not differ, as in stats::dist(method = "binary")
         }
 
         else if (method == "Rao_coefficient") {                                                                                     // for binary data
@@ -2411,45 +2197,17 @@ namespace clustR {
 
           else {
 
-            arma::rowvec tmp_idx1, tmp_idx2;
+            double a = eps;
 
-            int count = 1;
+            for (unsigned int t = 0; t < tmp_idx1.n_elem; t++) {
 
-            for (unsigned int f = 0; f < data.row(i).n_elem; f++) {
+              if (tmp_idx1(t) == 1 && tmp_idx2(t) == 1) {
 
-              if (std::isfinite(data.row(i)(f)) && std::isfinite(data1.row(j)(f))) {
-
-                tmp_idx1.set_size(count);
-
-                tmp_idx2.set_size(count);
-
-                tmp_idx1(count - 1) = data.row(i)(f);
-
-                tmp_idx2(count - 1) = data1.row(j)(f);
-
-                count += 1;
+                a += 1.0;
               }
             }
 
-            if (!tmp_idx1.is_empty()) {
-
-              double a = eps;
-
-              for (unsigned int t = 0; t < tmp_idx1.n_elem; t++) {
-
-                if (tmp_idx1(t) == 1 && tmp_idx2(t) == 1) {
-
-                  a += 1.0;
-                }
-              }
-
-              tmp_idx = 1.0 - (a / tmp_idx1.n_elem);
-            }
-
-            else {
-
-              tmp_idx = arma::datum::nan;
-            }
+            tmp_idx = 1.0 - (a / tmp_idx1.n_elem);
           }
         }
 
@@ -2478,9 +2236,38 @@ namespace clustR {
 
         arma::mat inv_tmp;
 
+        arma::mat cov_mat = arma::cov(cov_data);
+
+        if (cov_data.n_rows > cov_data.n_cols && !cov_mat.is_empty() && cov_mat.is_finite()) {
+
+          // arma::inv() does not always throw for a numerically singular matrix, it can also return a meaningless inverse. The check uses
+          // the correlations, so that it does not depend on the scale of the columns
+
+          const double min_rcond = 1.0e-14;
+
+          arma::vec scale_cols = arma::sqrt(cov_mat.diag());
+
+          scale_cols.replace(0.0, 1.0);
+
+          arma::mat scale_mat = scale_cols * scale_cols.t();
+
+          arma::mat cor_mat = cov_mat / scale_mat;
+
+          if (arma::rcond(cor_mat) < min_rcond) {
+
+            Rcpp::warning("the input matrix seems singular. The Moore-Penrose pseudo-inverse of the covariance matrix will be calculated");
+
+            inv_tmp = arma::pinv(cor_mat, cor_mat.n_cols * min_rcond * arma::norm(cor_mat, 2));       // the smallest singular value is at most n_cols * rcond * norm, so it is always dropped
+
+            inv_tmp /= scale_mat;                                                                      // the same distances as the pseudo-inverse of the covariance, because the differences of the rows are in its column space
+
+            return inv_tmp;
+          }
+        }
+
         try {
 
-          inv_tmp = arma::inv(arma::cov(cov_data));
+          inv_tmp = arma::inv(cov_mat);
         }
 
         catch(...) {
@@ -2490,10 +2277,53 @@ namespace clustR {
 
         if (inv_tmp.empty()) {
 
-          inv_tmp = arma::pinv(arma::cov(cov_data));
+          inv_tmp = arma::pinv(cov_mat);
         }
 
         return inv_tmp;
+      }
+
+
+
+      // transform the data so that the euclidean distance of the output rows equals the 'mahalanobis' distance of the input rows
+      // returns false if the inverse covariance has a negative eigenvalue (beyond rounding), then such a transformation does not exist
+      //
+
+      bool mahalanobis_transform(const arma::mat& data, const arma::mat& inv_cov, arma::mat& data_out) {
+
+        arma::vec eigval;
+
+        arma::mat eigvec;
+
+        arma::mat sym_cov = 0.5 * (inv_cov + inv_cov.t());
+
+        arma::vec scale_cols = sym_cov.diag();
+
+        if (scale_cols.min() < 0.0) { return false; }
+
+        scale_cols = arma::sqrt(scale_cols);
+
+        scale_cols.replace(0.0, 1.0);
+
+        sym_cov /= scale_cols * scale_cols.t();                                              // unit diagonal, otherwise digits are lost if the columns have very different scales
+
+        if (!arma::eig_sym(eigval, eigvec, sym_cov)) { return false; }
+
+        if (eigval.min() < -1.0e-10 * std::abs(eigval.max())) { return false; }
+
+        data_out.zeros(data.n_rows, data.n_cols);
+
+        for (arma::uword l = 0; l < data.n_cols; l++) {
+
+          arma::vec centered = (data.col(l) - arma::mean(data.col(l))) * scale_cols(l);                       // centering does not change a distance but avoids the loss of digits if the values are big
+
+          for (arma::uword k = 0; k < data.n_cols; k++) {                                    // column-wise sums (not a matrix product), so that identical rows stay identical
+
+            data_out.col(k) += centered * (eigvec(l,k) * std::sqrt(std::max(eigval(k), 0.0)));
+          }
+        }
+
+        return true;
       }
 
 
@@ -2525,20 +2355,52 @@ namespace clustR {
 
         unsigned int ITERS = data.n_rows;
 
+        arma::mat data_transf;
+
+        bool use_transf = (method == "mahalanobis") && (ITERS > COLS + 1) && (COLS > 0) && mahalanobis_transform(data, cov_mat, data_transf);       // fewer rows: the inverse can be invalid, or all distances are equal and rounding decides, then the distance per pair of rows is used as in dissim_MEDOIDS()
+
+        arma::mat& data_dist = use_transf ? data_transf : data;
+
+        std::string method_dist = use_transf ? "euclidean" : method;
+
         arma::mat mt(ITERS, ITERS);
 
         mt.fill(arma::datum::nan);
 
+        bool loop_error = false;
+
+        std::string loop_message;
+
         unsigned int i,j;
 
         #ifdef _OPENMP
-        #pragma omp parallel for schedule(static) shared(ITERS, method, mt, data, upper, flag_isfinite, cov_mat, minkowski_p, eps) private(i,j)
+        #pragma omp parallel for schedule(static) shared(ITERS, method_dist, mt, data_dist, upper, flag_isfinite, cov_mat, minkowski_p, eps, loop_error, loop_message) private(i,j)
         #endif
         for (i = 0; i < ITERS - 1; i++) {                                                                                   // rows
 
           for (j = i + 1; j < ITERS; j++) {                                                                                 // rows
 
-            double val = METHODS(data, data, method, i, j, flag_isfinite, cov_mat, minkowski_p, eps, true);                 // various methods
+            double val = arma::datum::nan;
+
+            try {
+
+              val = METHODS(data_dist, data_dist, method_dist, i, j, flag_isfinite, cov_mat, minkowski_p, eps, true);       // various methods
+            }
+
+            catch (const std::exception& ex) {                                                                              // an exception must not leave the parallel region (it would end the R session)
+
+              #ifdef _OPENMP
+              #pragma omp critical(ClusterR_dissim_mat_error)
+              #endif
+              {
+                if (!loop_error) {
+
+                  loop_error = true;
+
+                  loop_message = ex.what();
+                }
+              }
+            }
 
             #ifdef _OPENMP
             #pragma omp atomic write
@@ -2554,6 +2416,8 @@ namespace clustR {
             }
           }
         }
+
+        if (loop_error) { Rcpp::stop("the distance calculation failed: " + loop_message); }
 
         if (diagonal) {
 
@@ -2588,7 +2452,8 @@ namespace clustR {
 
 
 
-      // secondary function for 'silhouette_matrix'
+      // secondary function for 'silhouette_matrix' [ it runs in a parallel region and must not throw. The last value of the 1st field-matrix is the
+      // position of the nearest other cluster, or -1 if there is none ]
       //
 
       arma::field<arma::mat> inner_field_func(unsigned int f, unsigned int sorted_medoids_elem, unsigned int END_IDX_nelem, arma::rowvec& end_indices_vec, arma::mat& data,
@@ -2655,9 +2520,16 @@ namespace clustR {
         // 1st field-matrix extend (add opt_idx):
         //---------------------------------------
 
-        arma::uvec opt_idx = arma::find(outer_clust_diss.row(1) == arma::min(outer_clust_diss.row(1)));
+        int opt_idx = -1;
 
-        SCALARS(0,4) = arma::as_scalar(opt_idx(0));
+        for (unsigned int k = 0; k < sorted_medoids_elem; k++) {
+
+          double tmp_outer = outer_clust_diss(1,k);                                                        // NaN for the cluster of the observation 'f'
+
+          if (!std::isnan(tmp_outer) && (opt_idx < 0 || tmp_outer < outer_clust_diss(1,opt_idx))) { opt_idx = k; }
+        }
+
+        SCALARS(0,4) = opt_idx;
 
         //---------------------
         // return field object:
@@ -2691,6 +2563,8 @@ namespace clustR {
         arma::rowvec sorted_medoids_increment = arma::regspace<arma::rowvec> (1, 1, sorted_medoids_elem);
 
         arma::mat Silhouette_matrix(END_IDX_nelem, 7, arma::fill::zeros);
+
+        const double na_value = NA_REAL;
 
         unsigned int f;
 
@@ -2727,17 +2601,17 @@ namespace clustR {
           #ifdef _OPENMP
           #pragma omp atomic write
           #endif
-          Silhouette_matrix(f, 1) = outer_clust_diss(0,opt_idx);                                            // 2nd column neighboring clusters [ using outer-cluster-dissimilarities ]
+          Silhouette_matrix(f, 1) = opt_idx < 0 ? na_value : outer_clust_diss(0,opt_idx);                   // 2nd column neighboring clusters [ using outer-cluster-dissimilarities, NA if there is no other cluster ]
 
           #ifdef _OPENMP
           #pragma omp atomic write
           #endif
-          Silhouette_matrix(f, 2) = intra_clust_diss / intra_count_obs;                                     // 3rd column intra-cluster-dissimilarities
+          Silhouette_matrix(f, 2) = intra_count_obs > 0 ? intra_clust_diss / intra_count_obs : 0.0;         // 3rd column intra-cluster-dissimilarities [ 0 for a single member ]
 
           #ifdef _OPENMP
           #pragma omp atomic write
           #endif
-          Silhouette_matrix(f, 3) = outer_clust_diss(1,opt_idx);                                            // 4th column outer-cluster-dissimilarities
+          Silhouette_matrix(f, 3) = opt_idx < 0 ? na_value : outer_clust_diss(1,opt_idx);                   // 4th column outer-cluster-dissimilarities
 
           double silh_in_first, silh_in_second;
 
@@ -2754,7 +2628,7 @@ namespace clustR {
           #ifdef _OPENMP
           #pragma omp atomic write
           #endif
-          Silhouette_matrix(f, 4) = calc_silhouette(silh_in_first, silh_in_second);                          // 5th column silhouette widths
+          Silhouette_matrix(f, 4) = intra_count_obs > 0 ? calc_silhouette(silh_in_first, silh_in_second) : 0.0;     // 5th column silhouette widths [ 0 for a single member and without another cluster ]
 
           #ifdef _OPENMP
           #pragma omp atomic write
@@ -2825,7 +2699,7 @@ namespace clustR {
 
 
 
-      // secondary function used in 'ClusterMedoids'
+      // cost and labels after the swap of a medoid with a non-medoid [ not used in 'ClusterMedoids' anymore, kept for packages that use this header ]
       //
 
       arma::field<arma::rowvec> field_cm_inner(arma::uvec& copy_medoids, arma::uvec& non_medoids, arma::mat& data, unsigned int i, unsigned int j) {
@@ -2862,13 +2736,94 @@ namespace clustR {
 
 
 
-      // the 'ClusterMedoids' function should accept either a matrix or a dissimilarity matrix
-      // the dissimilarity matrix in comparison to a single matrix will have nrows == ncols AND diagonal == 0.0 [ it should be also a matrix ]
+      // secondary function used in 'ClusterMedoids': the smallest and the second smallest dissimilarity of each row to the medoids,
+      // and the position of the smallest one in 'medoids' [ the first position in case of ties ]
+      //
+
+      void nearest_two_medoids(const arma::mat& data, const arma::uvec& medoids, arma::rowvec& first, arma::rowvec& second, arma::uvec& position) {
+
+        first.set_size(data.n_rows);
+        second.set_size(data.n_rows);
+        position.zeros(data.n_rows);
+
+        first.fill(arma::datum::inf);
+        second.fill(arma::datum::inf);
+
+        for (arma::uword m = 0; m < medoids.n_elem; m++) {
+
+          const double* dissim = data.colptr(medoids[m]);
+
+          for (arma::uword f = 0; f < data.n_rows; f++) {
+
+            if (dissim[f] < first[f]) {
+
+              second[f] = first[f];
+              first[f] = dissim[f];
+              position[f] = m;
+            }
+
+            else if (dissim[f] < second[f]) {
+
+              second[f] = dissim[f];
+            }
+          }
+        }
+      }
+
+
+
+      // secondary function used in 'ClusterMedoids': the position of the first medoid whose replacement by 'candidate' gives a cost
+      // below 'current_cost', or -1 [ it runs in a parallel region: it only writes to 'tmp_cost' and does not throw ]
+      //
+
+      int first_improving_swap(const arma::mat& data, arma::uword candidate, arma::uword num_medoids, const arma::rowvec& first, const arma::rowvec& second,
+                               const arma::uvec& position, double current_cost, arma::rowvec& tmp_cost) {
+
+        const double* dissim = data.colptr(candidate);
+
+        for (arma::uword j = 0; j < num_medoids; j++) {
+
+          for (arma::uword f = 0; f < data.n_rows; f++) {
+
+            double without_j = (position[f] == j) ? second[f] : first[f];
+
+            tmp_cost[f] = (dissim[f] < without_j) ? dissim[f] : without_j;
+          }
+
+          if (arma::accu(tmp_cost) < current_cost) { return static_cast<int>(j); }
+        }
+
+        return -1;
+      }
+
+
+
+      // a dissimilarity matrix is square and its diagonal is 0.0. Rounding errors in the diagonal are allowed if the matrix is symmetric, for instance in
+      // 1 - tcrossprod(x). Empty data is not raw data either, because there are no distances to calculate
+      //
+
+      bool is_dissimilarity(const arma::mat& data) {
+
+        if (data.is_empty()) { return true; }
+
+        if (data.n_rows != data.n_cols) { return false; }
+
+        double max_diag = arma::abs(data.diag()).max();
+
+        if (max_diag == 0.0) { return true; }
+
+        return max_diag <= 1.0e-6 * arma::abs(data).max() && data.is_symmetric(1.0e-6);
+      }
+
+
+
+      // the 'ClusterMedoids' function should accept either a matrix or a dissimilarity matrix [ see 'is_dissimilarity' ]
+      // 'raw_data' = true means that the input is never a dissimilarity matrix. The input matrix is not modified, because it can be the memory of an R object
       // Be aware this function is not the exact but the "approximate partition around medoids" algorithm
       //
 
-      Rcpp::List ClusterMedoids(arma::mat& data, int clusters, std::string method, double minkowski_p = 1.0, int threads = 1, bool verbose = false, bool swap_phase = false,
-                                bool fuzzy = false, int seed = 1) {
+      Rcpp::List ClusterMedoids(arma::mat& data_input, int clusters, std::string method, double minkowski_p = 1.0, int threads = 1, bool verbose = false, bool swap_phase = false,
+                                bool fuzzy = false, int seed = 1, bool raw_data = false) {
 
         #ifdef _OPENMP
         omp_set_num_threads(threads);
@@ -2876,16 +2831,18 @@ namespace clustR {
 
         set_seed(seed);             // R's RNG
 
-        bool flag_dissim_mat = true;
+        if (data_input.is_empty()) { Rcpp::stop("the data should have at least one row and one column"); }
 
-        double sum_diag = arma::accu(data.diag());
+        bool flag_dissim_mat = !raw_data && is_dissimilarity(data_input);
 
-        if (data.n_rows != data.n_cols && sum_diag != 0.0) {
+        arma::mat data_dissim;
 
-          data = dissim_mat(data, method, minkowski_p, true, true, threads, 1.0e-6);
+        if (!flag_dissim_mat) {
 
-          flag_dissim_mat = false;
+          data_dissim = dissim_mat(data_input, method, minkowski_p, true, true, threads, 1.0e-6);
         }
+
+        arma::mat& data = flag_dissim_mat ? data_input : data_dissim;
 
         arma::vec sum_first = arma::conv_to< arma::vec >::from(arma::sum(data, 0));
 
@@ -2982,79 +2939,79 @@ namespace clustR {
 
           if (verbose && threads > 1) { Rcpp::Rcout << " " << std::endl; Rcpp::Rcout << "NOTE: verbose is disabled in swap phase when threads > 1" << std::endl; }
 
-          unsigned int i,j;
+          // Each non-medoid is tested in turn and the first improving swap is applied at once. The threads only test a block of the next non-medoids against the
+          // current medoids. The first improving one is then applied by the main thread and the non-medoids after it are tested again, therefore the result
+          // does not depend on the number of threads. The blocks grow as long as there is no swap.
 
-          #ifdef _OPENMP
-          #pragma omp parallel for schedule(static) shared(end_indices_vec, end_cost_vec, initial_cost, data, non_medoids, swap_medoids, threads, verbose, Rcpp::Rcout) private(i,j)
-          #endif
-          for (i = 0; i < non_medoids.n_elem; i++) {
+          arma::rowvec first, second;
 
-            for (j = 0; j < swap_medoids.n_elem; j++) {
+          arma::uvec position;
 
-              arma::uvec copy_medoids(swap_medoids.n_elem);
+          nearest_two_medoids(data, swap_medoids, first, second, position);
 
-              for (unsigned int cm = 0; cm < swap_medoids.n_elem; cm++) {
+          const arma::uword max_block = (threads > 1) ? 64 * static_cast<arma::uword>(threads) : 1;
 
-                #ifdef _OPENMP
-                #pragma omp atomic read
-                #endif
-                copy_medoids(cm) = swap_medoids(cm);
-              }
+          arma::uword start = 0, block = std::max(threads, 1);
 
-              arma::field<arma::rowvec> unl_field = field_cm_inner(copy_medoids, non_medoids, data, i, j);
+          std::vector<int> swap_position(max_block, -1);
 
-              arma::rowvec tmp_min_cost = unl_field(0,0);
-              arma::rowvec tmp_clusters = unl_field(1,0);
-              arma::rowvec new_cost_vec = unl_field(2,0);
+          std::vector<arma::rowvec> tmp_cost(std::max(threads, 1), arma::rowvec(data.n_rows));       // one vector per thread
 
-              double new_cost = new_cost_vec(0);
+          while (start < non_medoids.n_elem) {
 
-              if (new_cost < initial_cost) {
+            const arma::uword len = std::min(block, non_medoids.n_elem - start);
 
-                #ifdef _OPENMP
-                #pragma omp atomic write
-                #endif
-                initial_cost = new_cost;
+            arma::uword i;
 
-                if (verbose && threads == 1) {
+            #ifdef _OPENMP
+            #pragma omp parallel for schedule(static) if(len > 1) shared(data, non_medoids, swap_medoids, first, second, position, initial_cost, tmp_cost, swap_position, start) private(i)
+            #endif
+            for (i = 0; i < len; i++) {
 
-                  int sw_md, no_md;
+              int thread_id = 0;
 
-                  #ifdef _OPENMP
-                  #pragma omp atomic read
-                  #endif
-                  sw_md = swap_medoids(j);
+              #ifdef _OPENMP
+              thread_id = omp_get_thread_num();
+              #endif
 
-                  #ifdef _OPENMP
-                  #pragma omp atomic read
-                  #endif
-                  no_md = non_medoids(i);
-
-                  Rcpp::Rcout << "swap of medoid " << sw_md + 1 << " with the non-medoid " << no_md + 1 << ". Current dissimilarity of the swap phase --> " << new_cost << std::endl;
-                }
-
-                #ifdef _OPENMP
-                #pragma omp atomic write
-                #endif
-                swap_medoids(j) = non_medoids(i);
-
-                for (unsigned int a_VEC = 0; a_VEC < tmp_min_cost.n_elem; a_VEC++) {
-
-                  #ifdef _OPENMP
-                  #pragma omp atomic write
-                  #endif
-                  end_cost_vec(a_VEC) = tmp_min_cost(a_VEC);
-                }
-
-                for (unsigned int e_VEC = 0; e_VEC < tmp_clusters.n_elem; e_VEC++) {
-
-                  #ifdef _OPENMP
-                  #pragma omp atomic write
-                  #endif
-                  end_indices_vec(e_VEC) = tmp_clusters(e_VEC);
-                }
-              }
+              swap_position[i] = first_improving_swap(data, non_medoids[start + i], swap_medoids.n_elem, first, second, position, initial_cost, tmp_cost[thread_id]);
             }
+
+            arma::uword idx = 0;
+
+            while (idx < len && swap_position[idx] < 0) { idx++; }
+
+            if (idx == len) {                                      // no swap in this block
+
+              start += len;
+
+              block = std::min(2 * block, max_block);
+
+              continue;
+            }
+
+            const arma::uword new_medoid = non_medoids(start + idx);
+
+            const arma::uword old_medoid = swap_medoids(swap_position[idx]);
+
+            swap_medoids(swap_position[idx]) = new_medoid;
+
+            nearest_two_medoids(data, swap_medoids, first, second, position);
+
+            end_cost_vec = first;
+
+            initial_cost = arma::accu(end_cost_vec);
+
+            for (arma::uword f = 0; f < end_indices_vec.n_elem; f++) { end_indices_vec(f) = swap_medoids(position(f)); }
+
+            if (verbose && threads == 1) {
+
+              Rcpp::Rcout << "swap of medoid " << old_medoid + 1 << " with the non-medoid " << new_medoid + 1 << ". Current dissimilarity of the swap phase --> " << initial_cost << std::endl;
+            }
+
+            start += idx + 1;
+
+            block = std::max(threads, 1);
           }
 
           if (verbose) { Rcpp::Rcout << " " << std::endl; Rcpp::Rcout << " ================================================== " << std::endl; Rcpp::Rcout << " --- end of swap phase ---> " << " dissimilarity: " << initial_cost << std::endl; Rcpp::Rcout << " ================================================== " << std::endl;}
@@ -3064,21 +3021,15 @@ namespace clustR {
 
         arma::rowvec true_idxs = arma::regspace<arma::rowvec>(0, 1, end_idxs.n_elem - 1);
 
-        unsigned int item, item_1;
+        for (unsigned int item = 0; item < end_indices_vec.n_elem; item++) {
 
-        #ifdef _OPENMP
-        #pragma omp parallel for collapse(2) shared(end_indices_vec, true_idxs, end_idxs) private(item, item_1)
-        #endif
-        for (item = 0; item < end_indices_vec.n_elem; item++) {
-
-          for (item_1 = 0; item_1 < end_idxs.n_elem; item_1++) {
+          for (unsigned int item_1 = 0; item_1 < end_idxs.n_elem; item_1++) {
 
             if (end_indices_vec(item) == end_idxs(item_1)) {
 
-              #ifdef _OPENMP
-              #pragma omp atomic write
-              #endif
               end_indices_vec(item) = true_idxs(item_1);
+
+              break;                                               // the new label must not be compared with the medoid indices again
             }
           }
         }
@@ -3136,9 +3087,10 @@ namespace clustR {
 
       // calculate global dissimilarities for claraMedoids
       // the function can handle missing values by using pair-wise deletion
+      // the 'mahalanobis' distance uses 'inv_cov' (the inverse covariance, for instance of the training data) or, if it is empty, the inverse covariance of the data
       //
 
-      arma::mat dissim_MEDOIDS(arma::mat& data, std::string& method, arma::mat MEDOIDS, double minkowski_p = 1.0, int threads = 1, double eps = 1.0e-6) {
+      arma::mat dissim_MEDOIDS(arma::mat& data, std::string& method, arma::mat MEDOIDS, double minkowski_p = 1.0, int threads = 1, double eps = 1.0e-6, arma::mat inv_cov = arma::mat()) {
 
         #ifdef _OPENMP
         omp_set_num_threads(threads);
@@ -3157,7 +3109,19 @@ namespace clustR {
 
         if (method == "mahalanobis") {
 
-          cov_mat = INV_EXC(data);
+          if (!inv_cov.is_empty()) {
+
+            if (inv_cov.n_rows != COLS || inv_cov.n_cols != COLS) { Rcpp::stop("the rows and columns of the inverse covariance should be equal to the number of columns of the data"); }
+
+            cov_mat = inv_cov;
+          }
+
+          else {
+
+            if (data.n_rows == 1) { Rcpp::stop("the mahalanobis distance needs the covariance of the data, which can not be calculated from a single row"); }      // checked here, because an exception must not leave the parallel region
+
+            cov_mat = INV_EXC(data);
+          }
         }
 
         unsigned int ITERS = data.n_rows;
@@ -3327,15 +3291,13 @@ namespace clustR {
 
           arma::mat tmp_dat = data.rows(clr_split);                                                                                         // use sample data for ClusterMedoids
 
-          arma::mat copy_dat = tmp_dat;
-
-          Rcpp::List clM_sblist = ClusterMedoids(tmp_dat, clusters, method, minkowski_p, threads, false, swap_phase, false, iter_seed);    // the 'seed' here for 'ClusterMedoids' is 'iter_seed' but it will be removed in version 1.4.0 (deprecation warning)
+          Rcpp::List clM_sblist = ClusterMedoids(tmp_dat, clusters, method, minkowski_p, threads, false, swap_phase, false, iter_seed, true);    // the sample is always raw data; the 'seed' here for 'ClusterMedoids' is 'iter_seed' but it will be removed in version 1.4.0 (deprecation warning)
 
           double local_dissim = Rcpp::as<double> (clM_sblist["cost"]);
 
           arma::uvec local_medoids = Rcpp::as<arma::uvec> (clM_sblist["medoids"]);
 
-          arma::mat tmp_glob = dissim_MEDOIDS(data, method, copy_dat.rows(local_medoids), minkowski_p , threads, 1.0e-6);                  // use all data to calculate global dissimilarity
+          arma::mat tmp_glob = dissim_MEDOIDS(data, method, tmp_dat.rows(local_medoids), minkowski_p , threads, 1.0e-6);                  // use all data to calculate global dissimilarity
 
           double global_dissimil = 0.0;
 
@@ -3409,9 +3371,23 @@ namespace clustR {
       // prediction function for the k-medoids
       //
 
-      Rcpp::List predict_medoids(arma::mat& data, std::string method, arma::mat MEDOIDS, double minkowski_p = 1.0, int threads = 1, bool fuzzy = false, double eps = 1.0e-6) {
+      Rcpp::List predict_medoids(arma::mat& data, std::string method, arma::mat MEDOIDS, double minkowski_p = 1.0, int threads = 1, bool fuzzy = false, double eps = 1.0e-6, arma::mat inv_cov = arma::mat()) {
 
-        arma::mat tmp_dist = dissim_MEDOIDS(data, method, MEDOIDS, minkowski_p, threads, eps);
+        arma::mat tmp_dist = dissim_MEDOIDS(data, method, MEDOIDS, minkowski_p, threads, eps, inv_cov);
+
+        if (method == "mahalanobis" && tmp_dist.has_nan()) {                                   // the inverse of a singular covariance can be invalid
+
+          for (arma::uword r = 0; r < tmp_dist.n_rows; r++) {
+
+            arma::rowvec dist_row = tmp_dist.row(r);
+
+            arma::uvec defined = arma::find(dist_row == dist_row);                             // a NaN is not equal to itself
+
+            if (defined.is_empty()) { Rcpp::stop("the mahalanobis distances can not be calculated, because the covariance matrix is singular"); }
+          }
+
+          Rcpp::warning("some mahalanobis distances can not be calculated, because the covariance matrix is singular. The clusters are based on the other distances");
+        }
 
         arma::mat fuz_out;
 
@@ -3522,6 +3498,17 @@ namespace clustR {
 
         Rcpp::List medoids_object(LEN_max_clust);
 
+        arma::mat data_dissim;
+
+        bool use_dissim = !clara && arma::any(iter_clust != 1) && !is_dissimilarity(data);
+
+        if (use_dissim) {                   // calculate the distances once for all numbers of clusters
+
+          data_dissim = dissim_mat(data, method, minkowski_p, true, true, threads, 1.0e-6);
+        }
+
+        arma::mat& data_medoids = use_dissim ? data_dissim : data;
+
         if (verbose) { Rcpp::Rcout << " " << std::endl; }
 
         for (int iter = 0; iter < LEN_max_clust; iter++) {
@@ -3536,7 +3523,7 @@ namespace clustR {
 
             if (!clara) {
 
-              Rcpp::List cm_out = ClusterMedoids(data, iter_clust(iter), method, minkowski_p, threads, false, swap_phase, false);
+              Rcpp::List cm_out = ClusterMedoids(data_medoids, iter_clust(iter), method, minkowski_p, threads, false, swap_phase, false);
 
               Rcpp::List tmp_split = split_rcpp_lst(cm_out);
 

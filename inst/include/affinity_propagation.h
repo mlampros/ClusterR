@@ -39,6 +39,8 @@ class Affinity_Propagation {
     arma::colvec max_min_col_items(arma::colvec &x, int y, bool maximum);
     int modulus (int a, int b);
     arma::uvec matlab_setdiff(arma::uvec x, arma::uvec y);
+    unsigned int triplet_points(arma::mat &s);
+    arma::mat triplets_to_matrix(arma::mat &s, unsigned int N);
     Rcpp::List affinity_propagation(arma::mat &s, std::vector<double> p, int maxits, int convits, double dampfact,
                                     bool details, double nonoise, double eps, bool time);
     std::vector<double> preferenceRange(arma::mat &s, std::string method, int threads);
@@ -118,6 +120,56 @@ arma::uvec Affinity_Propagation::matlab_setdiff(arma::uvec x, arma::uvec y) {
 }
 
 
+//----------------------------------------------------------------------------------------
+// number of data points of (i, j, similarity) triplets: the largest index + 1, because the
+// indices start from 0. It stops if an index is not valid, so that the indices can be used
+// as matrix subscripts
+//----------------------------------------------------------------------------------------
+
+unsigned int Affinity_Propagation::triplet_points(arma::mat &s) {
+
+  if (s.n_rows == 0) Rcpp::stop("the 3-column data must have at least one (i, j, similarity) triplet!");
+
+  double max_idx = 0.0;
+  bool has_zero = false;
+
+  for (arma::uword k = 0; k < 2; k++) {
+    for (arma::uword j = 0; j < s.n_rows; j++) {
+      double idx = s(j,k);
+      if (!(idx >= 0.0 && idx < std::numeric_limits<int>::max() && idx == std::floor(idx))) {            // it is also FALSE for NaN
+        Rcpp::stop("the indices of the (i, j, similarity) triplets must be whole numbers that start from 0!");
+      }
+      if (idx == 0.0) has_zero = true;
+      if (idx > max_idx) max_idx = idx;
+    }
+  }
+
+  if (!has_zero) {                                                                                       // most likely indices that start from 1, which would add a data point without similarities
+    Rcpp::stop("the indices of the (i, j, similarity) triplets must start from 0, but the index 0 does not appear. Subtract 1 if the indices start from 1!");
+  }
+
+  return static_cast<unsigned int>(max_idx) + 1;
+}
+
+
+//-------------------------------------------------------------------------------------------
+// similarity matrix of (i, j, similarity) triplets. The pairs that are not included are -Inf
+// [ the indices must be smaller than N, see 'triplet_points' ]
+//-------------------------------------------------------------------------------------------
+
+arma::mat Affinity_Propagation::triplets_to_matrix(arma::mat &s, unsigned int N) {
+
+  arma::mat S(N, N);
+  S.fill(-arma::datum::inf);
+
+  for (arma::uword j = 0; j < s.n_rows; j++) {
+    S(static_cast<arma::uword>(s(j,0)), static_cast<arma::uword>(s(j,1))) = s(j,2);
+  }
+
+  return S;
+}
+
+
 //-------------------------------
 // affinity propagation algorithm
 //-------------------------------
@@ -141,17 +193,16 @@ Rcpp::List Affinity_Propagation::affinity_propagation(arma::mat &s, std::vector<
   //-----------------------------------------------------
 
   unsigned int N;
-  unsigned int rows_3col = 0;                                                                       // initialize the 'rows_3col' to 0. By setting it to 'arma::datum::inf' it gives "runtime error: inf is outside the range of representable values of type 'unsigned int'" ( clang-UBSAN )
 
   if (s.n_cols == 3 && s.n_rows != 3) {                                                             // 3-column input matrix
-    rows_3col = std::sqrt(s.n_rows);                                                                // rows should be equal to the square-root
+    unsigned int points = triplet_points(s);
     if (p.size() == 1) {
-      N = rows_3col;
+      N = points;
     }
     else {
-      N = p.size();
+      N = p.size();                                                                                 // 'p' can include data points without similarities
     }
-    if (rows_3col > N) {
+    if (points > N) {
       Rcpp::stop("data point index exceeds number of data points");
     }
   }
@@ -173,11 +224,7 @@ Rcpp::List Affinity_Propagation::affinity_propagation(arma::mat &s, std::vector<
   bool symmetric = false;
 
   if (s.n_cols == 3 && s.n_rows != 3) {                   // create the similarity matrix from (i, j, similarity) 3-column data
-    S.set_size(rows_3col, rows_3col);
-    S.fill(-arma::datum::inf);
-    for (unsigned int j = 0; j < s.n_rows; j++) {
-      S(s(j,0),s(j,1)) = s(j,2);
-    }
+    S = triplets_to_matrix(s, N);
   }
   else {
     S = s;
@@ -197,7 +244,9 @@ Rcpp::List Affinity_Propagation::affinity_propagation(arma::mat &s, std::vector<
 
   if (nonoise == 0.0) {
     set_seed(0);
-    S = S + (eps * S + realmin_ * 100.0) % arma::randn(N,N);
+    arma::mat noise = (eps * S + realmin_ * 100.0) % arma::randn(N,N);
+    noise.elem(arma::find_nonfinite(S)).zeros();                                   // -Inf plus noise of the opposite sign is NaN
+    S += noise;
   }
 
   //---------------------------------------
@@ -266,8 +315,8 @@ Rcpp::List Affinity_Propagation::affinity_propagation(arma::mat &s, std::vector<
     ST = S.t();
   }
 
-  int tmpdpsim = 0;                                                                // initialize 'tmpdpsim' to 0 . By setting this to 'arma::datum::nan' it gives "runtime error: nan is outside the range of representable values of type 'int'" ( clang-UBSAN )
-  int tmpnetsim,tmpexpref;
+  double tmpdpsim = 0.0;                                                           // the sums of the similarities are real numbers; they stay 0 if there are no exemplars
+  double tmpnetsim = 0.0, tmpexpref = 0.0;
   arma::vec tmpidx;
   bool unconverged = true;                                                         // unconverged set initially to 'true' [ see line 478 ]
 
@@ -353,9 +402,9 @@ Rcpp::List Affinity_Propagation::affinity_propagation(arma::mat &s, std::vector<
     if (details) {
 
       if (K==0) {
-        tmpnetsim = 0;                                               // initialize this to 0. By setting it to 'arma::datum::nan' it gives "runtime error: nan is outside the range of representable values of type 'int'" ( clang-UBSAN )
-        tmpdpsim = 0;                                                // same as line 352
-        tmpexpref = 0;                                               // same as line 352
+        tmpnetsim = 0.0;
+        tmpdpsim = 0.0;
+        tmpexpref = 0.0;
         tmpidx.set_size(N);
         tmpidx.fill(arma::datum::nan);                               // 'tmpidx' can take 'arma::datum::nan' because it is a vector of type double
       }
@@ -447,8 +496,8 @@ Rcpp::List Affinity_Propagation::affinity_propagation(arma::mat &s, std::vector<
   else {
     tmpidx.set_size(N);
     tmpidx.fill(arma::datum::nan);                          // 'tmpidx' can take 'arma::datum::nan' because it is a vector of type double
-    tmpnetsim = 0;                                          // initialize this to 0. By setting it to 'arma::datum::nan' it gives "runtime error: nan is outside the range of representable values of type 'int'" ( clang-UBSAN )
-    tmpexpref = 0;                                          // same as line 445
+    tmpnetsim = 0.0;
+    tmpexpref = 0.0;
   }
 
   if (details) {
@@ -472,9 +521,9 @@ Rcpp::List Affinity_Propagation::affinity_propagation(arma::mat &s, std::vector<
 
   if (details) {
     Rprintf("\nNumber of exemplars identified: %d  (for %d data points)\n", K, N);
-    Rprintf("Net similarity: %d\n", tmpnetsim);
+    Rprintf("Net similarity: %g\n", tmpnetsim);
     Rprintf("  Similarities of data points to exemplars: %g\n", dpsim(0,i));
-    Rprintf("  Preferences of selected exemplars: %d\n", tmpexpref);
+    Rprintf("  Preferences of selected exemplars: %g\n", tmpexpref);
     Rprintf("Number of iterations: %d\n\n", i);
   }
 
@@ -496,7 +545,10 @@ Rcpp::List Affinity_Propagation::affinity_propagation(arma::mat &s, std::vector<
   std::unordered_map<int, std::vector<int> > clusters;
 
   for (unsigned int t = 0; t < N; t++) {
-    if (details) {
+    if (K == 0) {
+      clusters[NA_INTEGER].push_back(t);                    // 'idx' is NaN without exemplars, and NaN can not be converted to an integer
+    }
+    else if (details) {
       clusters[idx(t, i)].push_back(t);
     }
     else {
@@ -571,7 +623,7 @@ std::vector<double> Affinity_Propagation::preferenceRange(arma::mat &s,
   arma::mat S;
   
   if (s.n_cols == 3 && s.n_rows != 3) {                                                             // 3-column input matrix
-    N = std::sqrt(s.n_rows);                                                                        // rows should be equal to the square-root
+    N = triplet_points(s);
   }
   else if (s.n_rows == s.n_cols) {
     N = s.n_rows;
@@ -581,12 +633,10 @@ std::vector<double> Affinity_Propagation::preferenceRange(arma::mat &s,
   }
   
   if (s.n_cols == 3 && s.n_rows != 3) {                   // create the similarity matrix from (i, j, similarity) data
-    S.set_size(N, N);
-    S.diag().zeros();
-    S.fill(-arma::datum::inf);
-    for (unsigned int j = 0; j < s.n_rows; j++) {
-      S(s(j,0),s(j,1)) = s(j,2);
-    }
+    S = triplets_to_matrix(s, N);
+    arma::vec S_diag = S.diag();
+    S_diag.elem(arma::find(S_diag == -arma::datum::inf)).zeros();                                   // a data point without an (i, i) triplet has the similarity 0 to itself
+    S.diag() = S_diag;
   }
   else {
     S = s;
@@ -609,8 +659,13 @@ std::vector<double> Affinity_Propagation::preferenceRange(arma::mat &s,
     tmp = arma::accu(m);
     double yy = arma::min(m);
     int ii = arma::index_min(m);                          // differences might appear if more than one vector-items have the same max. value
+    if (yy == -arma::datum::inf && N > 1) {               // a data point without similarities to the others: leave it out of the sum, because -Inf minus -Inf is NaN
+      m(ii) = 0.0;
+      tmp = arma::accu(m);
+      yy = 0.0;
+    }
     double TMP = arma::datum::inf;
-    for (int k = 0; k < ii - 1; k++) {
+    for (int k = 0; k < ii; k++) {
       if (m(k) < TMP) {
         TMP = m(k);
       }

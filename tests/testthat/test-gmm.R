@@ -384,7 +384,10 @@ testthat::test_that("in case that the data includes NaN or Inf values, it return
 
 testthat::test_that("in case that the determinant is zero the function returns an error", {
 
-  testthat::expect_error( predict_GMM(data_determinant, gmm_object$centroids, gmm_object$covariance_matrices, gmm_object$weights) )
+  cov_zero = gmm_object$covariance_matrices
+  cov_zero[1, 1] = 0
+
+  testthat::expect_error( predict_GMM(data_determinant, gmm_object$centroids, cov_zero, gmm_object$weights) )
 })
 
 

@@ -16,9 +16,9 @@ AP_affinity_propagation(
 )
 }
 \arguments{
-\item{data}{a matrix. Either a similarity matrix (where number of rows equal to number of columns) or a 3-dimensional matrix where the 1st, 2nd and 3rd column correspond to (i-index, j-index, value) triplet of a similarity matrix.}
+\item{data}{a matrix. Either a similarity matrix (where number of rows equal to number of columns) or a 3-dimensional matrix where the 1st, 2nd and 3rd column correspond to (i-index, j-index, value) triplet of a similarity matrix. The indices of the triplets start from 0. See the details section for more information.}
 
-\item{p}{a numeric vector of size 1 or size equal to the number of rows of the input matrix. See the details section for more information.}
+\item{p}{a numeric vector of size 1 or size equal to the number of data points (the number of rows of a similarity matrix). See the details section for more information.}
 
 \item{maxits}{a numeric value specifying the maximum number of iterations (defaults to 1000)}
 
@@ -52,6 +52,10 @@ if r(i, i) + a(i, i) > r(i, j) + a(i, j) for all i not equal to j, then data poi
 determined clusters have remained constant for a certain number of iterations... ( https://www.ncbi.nlm.nih.gov/pmc/articles/PMC5650075/  -- See chapter 2 )
 
 Excluding the main diagonal of the similarity matrix when calculating the median as preference ('p') value can be considered as another option too.
+
+If \emph{data} consists of (i, j, value) triplets, then \emph{value} is the similarity of data point i to data point j. The indices are whole numbers that start from 0 (subtract 1 from R indices), and the
+index 0 must appear at least once. The number of data points is the largest index plus 1, or the length of \emph{p} if \emph{p} is a vector. Pairs that are not included have a similarity of -Inf, so (i, j) and (j, i)
+are both needed if the similarities are symmetric. A matrix with 3 rows and 3 columns is always used as a similarity matrix.
 }
 \examples{
 

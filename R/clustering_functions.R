@@ -141,6 +141,7 @@ GMM = function(data,
 #' @details
 #' This function takes the centroids, covariance matrix and weights from a trained model and returns the log-likelihoods, cluster probabilities and cluster labels for new data.
 #' The function handles both diagonal covariance matrices (2D matrix) and full covariance matrices (3D array/cube).
+#' The cluster probabilities of a row are proportional to \emph{weight * exp(log-likelihood)} and the cluster label is the component with the highest probability.
 #' @export
 #' @examples
 #'
@@ -272,8 +273,6 @@ tryCatch_optimal_clust_GMM <- function(data, max_clusters, dist_mode, seed_mode,
 #'
 #' When \emph{full_covariance_matrices} is TRUE, the AIC/BIC values will be different from when it is FALSE because full covariance matrices have more free parameters (k*(d + d*(d+1)/2)) compared to diagonal covariance matrices (k*2*d), where k is the number of clusters and d is the number of dimensions.
 #'
-#' @importFrom grDevices dev.cur
-#' @importFrom grDevices dev.off
 #' @importFrom graphics plot
 #' @importFrom graphics axis
 #' @importFrom graphics abline
@@ -362,10 +361,6 @@ Optimal_Clusters_GMM = function(data,
   }
   else {
     if (plot_data) {
-      if (grDevices::dev.cur() != 1) {
-        grDevices::dev.off()                          # reset par()
-      }
-
       vec_out = as.vector(gmm)
       tmp_VAL = as.vector(stats::na.omit(vec_out))
 
@@ -513,6 +508,8 @@ KMeans_arma = function(data,
 #'
 #' If num_init > 1 then KMeans_rcpp returns the attributes of the best initialization using as criterion the within-cluster-sum-of-squared-error.
 #'
+#' A cluster that has no observations in an iteration keeps its previous centroid.
+#'
 #'
 #' ---------------initializers----------------------
 #'
@@ -604,6 +601,8 @@ KMeans_rcpp = function(data,
 #' @author Lampros Mouselimis
 #' @details
 #' This function takes the data and the output centroids and returns the clusters.
+#'
+#' If centroids are equal, the first of them receives the observations. The \emph{predict_KMeans} function then gives a warning.
 #' @export
 #' @examples
 #'
@@ -618,6 +617,19 @@ KMeans_rcpp = function(data,
 #' pr = predict_KMeans(dat, km$centroids, threads = 1)
 predict_KMeans = function(data, CENTROIDS, threads = 1, fuzzy = FALSE) {
 
+  res = assign_to_centroids(data, CENTROIDS, threads, fuzzy)
+
+  class(CENTROIDS) = NULL                                                  # set the class of the input 'CENTROIDS' to NULL otherwise the 'duplicated()' function might check it column-wise rather than row-wise
+  if (any(duplicated(CENTROIDS))) warning("The 'CENTROIDS' input matrix includes duplicated rows! Only the first of equal centroids receives observations", call. = F)
+
+  return(res)
+}
+
+
+# secondary function of 'predict_KMeans' and of the predict method: the centroids of a fit can be equal (more clusters than distinct rows)
+
+assign_to_centroids = function(data, CENTROIDS, threads, fuzzy) {
+
   if ('data.frame' %in% class(data)) data = as.matrix(data)
   if (!inherits(data, 'matrix')) stop('data should be either a matrix or a data frame')
   if (!is.matrix(CENTROIDS)) stop("CENTROIDS should be a matrix")
@@ -628,10 +640,6 @@ predict_KMeans = function(data, CENTROIDS, threads = 1, fuzzy = FALSE) {
 
   flag_non_finite = check_NaN_Inf(data)
   if (!flag_non_finite) stop("the data includes NaN's or +/- Inf values", call. = F)
-
-  if (!is.null(class(CENTROIDS))) class(CENTROIDS) = NULL                                                  # set the class of the input 'CENTROIDS' to NULL otherwise the 'duplicated()' function might check it column-wise rather than row-wise
-  flag_dups = duplicated(CENTROIDS)
-  if (sum(flag_dups) > 0) stop("The 'CENTROIDS' input matrix includes duplicated rows!", call. = F)
 
   res = validate_centroids(data = data,
                            init_centroids = CENTROIDS,
@@ -651,10 +659,10 @@ predict_KMeans = function(data, CENTROIDS, threads = 1, fuzzy = FALSE) {
 #' @export
 predict.KMeansCluster <- function(object, newdata, fuzzy = FALSE, threads = 1, ...) {
 
-  out <- predict_KMeans(newdata,
-                        CENTROIDS = object$centroids,
-                        threads = threads,
-                        fuzzy = fuzzy)
+  out <- assign_to_centroids(newdata,
+                             CENTROIDS = object$centroids,
+                             threads = threads,
+                             fuzzy = fuzzy)
   return(out)
 }
 
@@ -678,6 +686,8 @@ print.KMeansCluster <- function(x, ...) {
 #' @param clusters a numeric vector which corresponds to the pre-computed clusters (see the example section for more details). The size of the 'clusters' vector must be equal to the number of rows of the input data
 #' @return a list object where the first sublist is the 'silhouette summary', the second sublist is the 'silhouette matrix' and the third sublist is the 'global average silhouette' (based on the silhouette values of all observations)
 #' @author Lampros Mouselimis
+#' @details
+#' The silhouette width is 0 for the only member of a cluster, and for all observations if there is a single cluster. The intra-cluster dissimilarity of the only member of a cluster is 0.
 #' @export
 #' @examples
 #'
@@ -1059,7 +1069,7 @@ Optimal_Clusters_KMeans = function(data,
 #' @param early_stop_iter continue that many iterations after calculation of the best within-cluster-sum-of-squared-error
 #' @param verbose either TRUE or FALSE, indicating whether progress is printed during clustering
 #' @param CENTROIDS a matrix of initial cluster centroids. The rows of the CENTROIDS matrix should be equal to the number of clusters and the columns should be equal to the columns of the data
-#' @param tol a float number. If, in case of an iteration (iteration > 1 and iteration < max_iters) 'tol' is greater than the squared norm of the centroids, then kmeans has converged
+#' @param tol a float number. The algorithm stops if the norm of the change of the centroids in one iteration is smaller than 'tol'
 #' @param tol_optimal_init tolerance value for the 'optimal_init' initializer. The higher this value is, the far appart from each other the centroids are.
 #' @param seed integer value for random number generator (RNG)
 #' @return a list with the following attributes: centroids, WCSS_per_cluster, best_initialization, iters_per_initialization
@@ -1243,7 +1253,7 @@ cost_clusters_from_dissim_medoids = function(data, medoids) {
 
 #' Partitioning around medoids
 #'
-#' @param data matrix or data frame. The data parameter can be also a dissimilarity matrix, where the main diagonal equals 0.0 and the number of rows equals the number of columns
+#' @param data matrix or data frame. The data parameter can be also a dissimilarity matrix, where the main diagonal equals 0.0 and the number of rows equals the number of columns. Any other matrix, also a square one, is clustered by the distances of its rows
 #' @param clusters the number of clusters
 #' @param distance_metric a string specifying the distance method. One of,  \emph{euclidean},  \emph{manhattan},  \emph{chebyshev},  \emph{canberra},  \emph{braycurtis},  \emph{pearson_correlation},  \emph{simple_matching_coefficient},  \emph{minkowski},  \emph{hamming},  \emph{jaccard_coefficient},  \emph{Rao_coefficient},  \emph{mahalanobis}, \emph{cosine}
 #' @param minkowski_p a numeric value specifying the minkowski parameter in case that distance_metric = "minkowski"
@@ -1252,11 +1262,14 @@ cost_clusters_from_dissim_medoids = function(data, medoids) {
 #' @param fuzzy either TRUE or FALSE. If TRUE, then probabilities for each cluster will be returned based on the distance between observations and medoids
 #' @param verbose either TRUE or FALSE, indicating whether progress is printed during clustering
 #' @param seed `r lifecycle::badge("deprecated")` `seed` (integer value for random number generator (RNG)) is no longer supported and will be removed in version 1.4.0
-#' @return a list with the following attributes: medoids, medoid_indices, best_dissimilarity, dissimilarity_matrix, clusters, fuzzy_probs (if fuzzy = TRUE), silhouette_matrix, clustering_stats
+#' @return a list with the following attributes: medoids, medoid_indices, best_dissimilarity, dissimilarity_matrix, clusters, fuzzy_probs (if fuzzy = TRUE), silhouette_matrix, clustering_stats, distance_metric, minkowski_p, inv_cov (the inverse covariance of the data if distance_metric = "mahalanobis"). The medoids are a matrix with one row for each cluster, or the medoid indices if the data is a dissimilarity matrix
 #' @author Lampros Mouselimis
 #' @details
 #' Due to the fact that I didn't have access to the book 'Finding Groups in Data, Kaufman and Rousseeuw, 1990' (which includes the exact algorithm) I implemented the 'Cluster_Medoids' function based on the paper 'Clustering in an Object-Oriented Environment' (see 'References').
 #' Therefore, the 'Cluster_Medoids' function is an approximate implementation and not an exact one. Furthermore, in comparison to k-means clustering, the function 'Cluster_Medoids' is more robust, because it minimizes the sum of unsquared dissimilarities. Moreover, it doesn't need initial guesses for the cluster centers.
+#'
+#' In the 'silhouette_matrix' the intra-cluster dissimilarity and the silhouette width of the only member of a cluster are 0. If the result has a single cluster although more were requested (for instance if all rows are identical),
+#' then the silhouette widths are 0, and the neighbor cluster and the outer-cluster dissimilarity are NA.
 #' @references
 #' Anja Struyf, Mia Hubert, Peter J. Rousseeuw, (Feb. 1997), Clustering in an Object-Oriented Environment, Journal of Statistical Software, Vol 1, Issue 4
 #' @export
@@ -1324,7 +1337,7 @@ Cluster_Medoids = function(data, clusters, distance_metric = 'euclidean', minkow
 
   } else {
 
-    tmp_rows = data[as.vector(medoids_mat$medoids) + 1, ]
+    tmp_rows = data[as.vector(medoids_mat$medoids) + 1, , drop = FALSE]
   }
 
   return(structure(list(call = match.call(),
@@ -1336,8 +1349,22 @@ Cluster_Medoids = function(data, clusters, distance_metric = 'euclidean', minkow
                         silhouette_matrix = dsm,
                         fuzzy_probs = medoids_mat$fuzzy_probs,
                         clustering_stats = cs,
-                        distance_metric = distance_metric),
+                        distance_metric = distance_metric,
+                        minkowski_p = minkowski_p,
+                        inv_cov = if (medoids_mat$flag_dissim_mat) NULL else medoids_inv_cov(data, distance_metric)),
                    class = c("MedoidsCluster", "cluster medoids silhouette")))
+}
+
+
+#' Inverse covariance of the training data, which the predictions of a 'mahalanobis' fit need
+#'
+#' @keywords internal
+#' @noRd
+medoids_inv_cov = function(data, distance_metric) {
+
+  if (distance_metric != "mahalanobis" || nrow(data) < 2) return(NULL)
+
+  suppressWarnings(inverse_covariance(data))                    # the fit already gave the warning for a singular covariance
 }
 
 
@@ -1355,7 +1382,7 @@ Cluster_Medoids = function(data, clusters, distance_metric = 'euclidean', minkow
 #' @param fuzzy either TRUE or FALSE. If TRUE, then probabilities for each cluster will be returned based on the distance between observations and medoids
 #' @param verbose either TRUE or FALSE, indicating whether progress is printed during clustering
 #' @param seed integer value for random number generator (RNG)
-#' @return a list with the following attributes : medoids, medoid_indices, sample_indices, best_dissimilarity, clusters, fuzzy_probs (if fuzzy = TRUE), clustering_stats, dissimilarity_matrix, silhouette_matrix
+#' @return a list with the following attributes : medoids, medoid_indices, sample_indices, best_dissimilarity, clusters, fuzzy_probs (if fuzzy = TRUE), clustering_stats, dissimilarity_matrix, silhouette_matrix, distance_metric, minkowski_p, inv_cov (the inverse covariance of the data if distance_metric = "mahalanobis")
 #' @author Lampros Mouselimis
 #' @details
 #' The Clara_Medoids function is implemented in the same way as the 'clara' (clustering large applications) algorithm (Kaufman and Rousseeuw(1990)). In the 'Clara_Medoids'
@@ -1411,8 +1438,6 @@ Clara_Medoids = function(data, clusters, samples, sample_size, distance_metric =
 
   colnames(cs) = c('clusters', 'number_obs', 'max_dissimilarity', 'average_dissimilarity', 'isolation')
 
-  cs$clusters = cs$clusters + 1
-
   return(structure(list(call = match.call(),
                         medoids = medoids_mat$medoids,
                         medoid_indices = as.vector(medoids_mat$medoid_indices) + 1,
@@ -1423,7 +1448,9 @@ Clara_Medoids = function(data, clusters, samples, sample_size, distance_metric =
                         fuzzy_probs = medoids_mat$fuzzy_probs,
                         clustering_stats = cs,
                         dissimilarity_matrix = medoids_mat$dissimilarity_matrix,
-                        distance_metric = distance_metric),
+                        distance_metric = distance_metric,
+                        minkowski_p = minkowski_p,
+                        inv_cov = medoids_inv_cov(data, distance_metric)),
                    class = c("MedoidsCluster", "cluster medoids silhouette")))
 }
 
@@ -1439,6 +1466,9 @@ Clara_Medoids = function(data, clusters, samples, sample_size, distance_metric =
 #' @param threads an integer specifying the number of cores to run in parallel. Openmp will be utilized to parallelize the number of initializations (num_init)
 #' @return a list with the following attributes will be returned : clusters, fuzzy_clusters (if fuzzy = TRUE), dissimilarity.
 #' @author Lampros Mouselimis
+#' @details
+#' If the distance_metric is \emph{mahalanobis}, then the \emph{predict_Medoids} function uses the covariance of the new data, so that the result for a row depends on the other rows, and a single row is an error.
+#' The \emph{predict} method uses the covariance of the training data, which is included in the fitted object.
 #' @export
 #' @examples
 #'
@@ -1453,10 +1483,23 @@ Clara_Medoids = function(data, clusters, samples, sample_size, distance_metric =
 #' pm = predict_Medoids(dat, MEDOIDS = cm$medoids, 'euclidean', fuzzy = TRUE)
 predict_Medoids = function(data, MEDOIDS = NULL, distance_metric = 'euclidean', fuzzy = FALSE, minkowski_p = 1.0, threads = 1) {
 
+  res = medoids_prediction(data, MEDOIDS, distance_metric, fuzzy, minkowski_p, threads)
+
+  structure(c(list(call = match.call()), res), class = c("MedoidsCluster", "cluster medoids silhouette"))
+}
+
+
+#' Predictions for the Medoid functions, where 'inv_cov' is the inverse covariance for the 'mahalanobis' distance (NULL: calculated from the data)
+#'
+#' @keywords internal
+#' @noRd
+medoids_prediction = function(data, MEDOIDS, distance_metric, fuzzy, minkowski_p, threads, inv_cov = NULL) {
+
   if ('data.frame' %in% class(data)) data = as.matrix(data)
   if (!inherits(data, 'matrix')) stop('data should be either a matrix or a data frame')
   if ('data.frame' %in% class(MEDOIDS)) MEDOIDS = as.matrix(MEDOIDS)
   if (is.null(MEDOIDS)) stop('the MEDOIDS should be a non-empty matrix or data frame')
+  if (!is.matrix(MEDOIDS)) stop('the MEDOIDS should be a matrix or a data frame with one row for each cluster')
   if (ncol(MEDOIDS) != ncol(data)) stop('the MEDOIDS columns should be equal to the number of columns of the data')
   if (!distance_metric %in% c("euclidean", "manhattan", "chebyshev", "canberra", "braycurtis", "pearson_correlation", "simple_matching_coefficient", "minkowski",
                               "hamming", "jaccard_coefficient", "Rao_coefficient", "mahalanobis", "cosine"))
@@ -1470,28 +1513,28 @@ predict_Medoids = function(data, MEDOIDS = NULL, distance_metric = 'euclidean', 
 
   if (!flag_non_finite) stop("the data includes NaN's or +/- Inf values")
 
-  res = predict_medoids(data, distance_metric, MEDOIDS, minkowski_p, threads, fuzzy, 1.0e-6)
+  res = predict_medoids(data, distance_metric, MEDOIDS, minkowski_p, threads, fuzzy, 1.0e-6, inv_cov)
 
-  structure(
-    list(call = match.call(),
-         clusters = as.vector(res$clusters) + 1,
-         fuzzy_clusters = res$fuzzy_clusters,
-         dissimilarity = res$dissimilarity,
-         distance_metric = distance_metric),
-    class = c("MedoidsCluster", "cluster medoids silhouette"))
+  list(clusters = as.vector(res$clusters) + 1,
+       fuzzy_clusters = res$fuzzy_clusters,
+       dissimilarity = res$dissimilarity,
+       distance_metric = distance_metric)
 }
 
 
 #' @rdname predict_Medoids
-#' @param object,newdata,... arguments for the `predict` generic
+#' @param object,newdata,... arguments for the `predict` generic. The \emph{minkowski_p} of the fit is used, unless another value is given
 #' @export
 predict.MedoidsCluster <- function(object, newdata, fuzzy = FALSE, threads = 1, ...) {
-  out <- predict_Medoids(newdata,
-                         MEDOIDS = object$medoids,
-                         distance_metric = object$distance_metric,
-                         fuzzy = fuzzy,
-                         threads = threads,
-                         ...)
+  if (!is.matrix(object$medoids))
+    stop("the fitted object does not include the medoids as rows of the data (for instance because it was fitted to a dissimilarity matrix), therefore new data can not be predicted")
+  if (object$distance_metric == "mahalanobis" && is.null(object$inv_cov))
+    warning("the fitted object does not include the covariance of the training data, therefore the covariance of the new data is used", call. = FALSE)
+  fit_p <- if (is.null(object$minkowski_p)) 1.0 else object$minkowski_p
+  predict_fit <- function(minkowski_p = fit_p) {
+    medoids_prediction(newdata, object$medoids, object$distance_metric, fuzzy, minkowski_p, threads, object$inv_cov)
+  }
+  out <- predict_fit(...)
   if (fuzzy) {
     return(out$fuzzy_clusters)
   }
@@ -1502,17 +1545,26 @@ predict.MedoidsCluster <- function(object, newdata, fuzzy = FALSE, threads = 1, 
 
 #' @export
 print.MedoidsCluster <- function(x, ...) {
-  stats <- as.data.frame(t(x$clustering_stats[-1]))
+  cluster_stats <- x$clustering_stats
+  if (is.null(cluster_stats)) {                                 # a fit with one cluster or the output of predict_Medoids()
+    sizes <- table(x$clusters)
+    cluster_stats <- data.frame(clusters = names(sizes), number_obs = as.vector(sizes))
+  }
+  stats <- as.data.frame(t(cluster_stats[-1]))
   for (nm in names(stats))
     stats[[nm]] <- format(stats[[nm]], drop0trailing = T)
-  stats <- do.call(rbind, list(index = x$medoid_indices, stats))
-  rownames(stats) <- paste("  ", rownames(stats))
-  colnames(stats) <- x$clustering_stats$clusters
+  if (!is.null(x$medoid_indices))
+    stats <- do.call(rbind, list(index = x$medoid_indices, stats))
+  if (ncol(stats) > 0)                                          # no columns: a prediction for data without rows
+    rownames(stats) <- paste("  ", rownames(stats))
+  colnames(stats) <- cluster_stats$clusters
   cat("Medoids Cluster\n",
-      "Call:", deparse(x$call), "\n",
-      "Data cols:", ncol(x$medoids), "\n",
-      "Medoids:", nrow(x$medoids), "\n",
-      "Cluster stats:\n")
+      "Call:", deparse(x$call), "\n")
+  if (is.matrix(x$medoids))
+    cat(" Data cols:", ncol(x$medoids), "\n")
+  if (!is.null(x$medoid_indices))
+    cat(" Medoids:", length(x$medoid_indices), "\n")
+  cat(" Cluster stats:\n")
   print(stats)
 }
 
@@ -1612,7 +1664,7 @@ Optimal_Clusters_Medoids = function(data, max_clusters, distance_metric, criteri
     stop("clara_sample_size should be a numeric value greater than 0.0 and less than or equal to 1.0")
   if ((clara_samples > 0 && clara_sample_size == 0.0) || (clara_samples == 0 && clara_sample_size > 0.0))
     stop("to run clustering for large applications (clara) both 'clara_samples' and 'clara_sample_size' should be greater than 0")
-  if (clara_samples > 0 && clara_sample_size > 0.0 && sum(diag(data)) == 0.0 && nrow(data) == ncol(data))
+  if (clara_samples > 0 && clara_sample_size > 0.0 && nrow(data) == ncol(data) && isTRUE(all(diag(data) == 0.0)))
     stop("a dissimilarity matrix is only allowed for the 'Cluster_Medoids' function")
 
   if (length(max_clusters) != 1) plot_clusters = FALSE                       # set "plot_clusters" to FALSE if the "max_clusters" parameter is not of length 1
@@ -1644,11 +1696,6 @@ Optimal_Clusters_Medoids = function(data, max_clusters, distance_metric, criteri
 
   if (plot_clusters) {
 
-    if (grDevices::dev.cur() != 1) {
-
-      grDevices::dev.off()                          # reset par()
-    }
-
     if (criterion == "dissimilarity") {
 
       tmp_dis = rep(NA, max_clusters)
@@ -1657,7 +1704,7 @@ Optimal_Clusters_Medoids = function(data, max_clusters, distance_metric, criteri
 
       SUM_dis = sum(stats::na.omit(tmp_dis))
 
-      for (i in 2:max_clusters) { tmp_dis[i] = tmp_dis[i] / SUM_dis }           # the dissimilarities are divided by the sum, so that they are in the range 0 to 1
+      if (SUM_dis != 0) for (i in 2:max_clusters) { tmp_dis[i] = tmp_dis[i] / SUM_dis }           # the dissimilarities are divided by the sum, so that they are in the range 0 to 1
 
       tmp_VAL = as.vector(stats::na.omit(tmp_dis))
 
@@ -1710,7 +1757,7 @@ Optimal_Clusters_Medoids = function(data, max_clusters, distance_metric, criteri
 
       SUM_dis = sum(stats::na.omit(tmp_dis))
 
-      for (i in 2:max_clusters) { tmp_dis[i] = tmp_dis[i] / SUM_dis }            # the dissimilarities are divided by the sum, so that they are in the range 0 to 1
+      if (SUM_dis != 0) for (i in 2:max_clusters) { tmp_dis[i] = tmp_dis[i] / SUM_dis }            # the dissimilarities are divided by the sum, so that they are in the range 0 to 1
 
       if (length(which(is.na(tmp_dis))) > 0) {
 
@@ -1731,7 +1778,7 @@ Optimal_Clusters_Medoids = function(data, max_clusters, distance_metric, criteri
 
       SUM_sil = sum(stats::na.omit(tmp_silh))
 
-      for (i in 2:max_clusters) { tmp_silh[i] = tmp_silh[i] / SUM_sil }             # the silhoutte widths are divided by the sum, so that they are in the range 0 to 1
+      if (SUM_sil != 0) for (i in 2:max_clusters) { tmp_silh[i] = tmp_silh[i] / SUM_sil }             # the silhoutte widths are divided by the sum, so that they are in the range 0 to 1
 
       if (length(which(is.na(tmp_silh))) > 0) {
 
@@ -1836,24 +1883,23 @@ Silhouette_Dissimilarity_Plot = function(evaluation_object, silhouette = TRUE) {
 
   if (!is.logical(silhouette)) stop('silhouette should be either TRUE or FALSE')
 
-  # default graphics parameter setting
-
-  if (grDevices::dev.cur() != 1) {
-
-    grDevices::dev.off()                          # reset par()
-  }
-
   success_plot_flag = rep(FALSE, length(evaluation_object$list_intra_dissm))
 
   len_object = length(evaluation_object$list_intra_dissm)
 
-  op <- graphics::par(mfrow = c(len_object, 1),
+  # graphics parameter setting, the parameters of the user are restored at the end ('mfrow' comes first because it also sets 'cex' and 'mex')
 
-                      oma = c(2,2,2.5,2) + 0.1,
+  op <- graphics::par(c("mfrow", "cex", "mex", "oma", "mar", "mgp"))
 
-                      mar = c(2,2,2,2) + 0.1,
+  on.exit(graphics::par(op), add = TRUE)
 
-                      mgp = c(2.0, 1.0, 0.0))
+  graphics::par(mfrow = c(len_object, 1),
+
+                oma = c(2,2,2.5,2) + 0.1,
+
+                mar = c(2,2,2,2) + 0.1,
+
+                mgp = c(2.0, 1.0, 0.0))
 
 
   # adjust y-axis using the max. number of the cluster obs.
@@ -2054,11 +2100,6 @@ Silhouette_Dissimilarity_Plot = function(evaluation_object, silhouette = TRUE) {
 
 plot_2d = function(data, clusters, centroids_medoids) {
 
-  if (grDevices::dev.cur() != 1) {
-
-    grDevices::dev.off()                          # reset par()
-  }
-
   if ('data.frame' %in% class(data)) data = as.matrix(data)
   if ('data.frame' %in% class(centroids_medoids)) centroids_medoids = as.matrix(centroids_medoids)
   if (!inherits(data, 'matrix')) stop('data should be either a matrix or a data frame')
@@ -2147,6 +2188,12 @@ entropy_formula = function(x_vec) {
 #' @details
 #' This function uses external validation methods to evaluate the clustering results
 #'
+#' The \emph{entropy} is the average entropy of the true labels within each cluster, divided by the logarithm of the number of true classes. It is between 0 (every cluster has a single class) and 1, and 0 if there is only one true class.
+#'
+#' If both vectors have a single group, or both have only groups with one member, the partitions are the same and every method returns its best value (1, or 0 for \emph{mirkin_metric}, \emph{entropy}, \emph{var_info} and \emph{nvi}). If only one of them has only groups with one member, the \emph{fowlkes_mallows_index} is not defined (NaN).
+#'
+#' In case of missing values the function raises an error.
+#'
 #' @importFrom gmp asNumeric chooseZ as.bigz
 #'
 #' @export
@@ -2171,6 +2218,8 @@ external_validation = function(true_labels, clusters, method = "adjusted_rand_in
   if (!is.vector(true_labels) || !is.numeric(true_labels)) stop('true_labels should be a numeric vector')
   if (!is.vector(clusters) || !is.numeric(clusters)) stop('clusters should be a numeric vector')
   if (length(true_labels) != length(clusters)) stop('the length of the true_labels vector should equal the length of the clusters vector')
+  if (anyNA(true_labels)) stop('the true_labels vector includes missing values')
+  if (anyNA(clusters)) stop('the clusters vector includes missing values')
   if (!method %in% c('rand_index', 'adjusted_rand_index', 'jaccard_index', 'fowlkes_mallows_index', 'mirkin_metric', 'purity', 'entropy', 'nmi', 'var_info', 'nvi'))
     stop("supported methods are 'rand_index', 'adjusted_rand_index', 'jaccard_index', 'fowlkes_mallows_index', 'mirkin_metric', 'purity', 'entropy', 'nmi', 'var_info', 'nvi'")
 
@@ -2214,11 +2263,23 @@ external_validation = function(true_labels, clusters, method = "adjusted_rand_in
 
   tn = gmp::asNumeric(gmp::chooseZ(sum(as.vector(as.matrix(conv_df))), 2)) - tp - fp - fn
 
+  # both vectors have one group, or both have only single-member groups: the partitions are the same, but the pair counts can give 0 / 0
+
+  same_partition = length(true_labels) > 0 && (all(dim(conv_df) == 1) || all(dim(conv_df) == length(true_labels)))
+
+  rand_ind = if (same_partition) 1.0 else (tp + tn) / (tp + fp + fn + tn)
+
+  jaccard_ind = if (same_partition) 1.0 else tp / (tp + fp + fn)
+
+  fowlkes_ind = if (same_partition) 1.0 else sqrt((tp / ((tp + fp))) * (tp / (tp + fn)))
+
   if (summary_stats || method == "adjusted_rand_index") {
 
     prod_comb = (tp_plus_fp * tp_plus_fn) / gmp::asNumeric(gmp::chooseZ(length(true_labels), 2))
 
     mean_comb = (tp_plus_fp + tp_plus_fn) / 2.0
+
+    adj_rand_ind = if (same_partition) 1.0 else (tp - prod_comb) / (mean_comb - prod_comb)
   }
 
   if (summary_stats || method == 'purity') {
@@ -2230,9 +2291,11 @@ external_validation = function(true_labels, clusters, method = "adjusted_rand_in
 
   if (summary_stats || method == 'entropy') {
 
-    tmp_entropy = sum(apply(conv_df, 2, function(x) entropy_formula(x)))
+    tmp_entropy = sum(apply(conv_df, 1, function(x) entropy_formula(x)))            # the rows are the clusters
 
-    res_entropy = -(1/(sum(tbl) * log2(length(unique(true_labels))))) * tmp_entropy
+    n_classes = length(unique(true_labels))
+
+    res_entropy = if (n_classes == 1) 0.0 else -(1/(sum(tbl) * log2(n_classes))) * tmp_entropy            # with one class every cluster is pure
   }
 
   if (summary_stats || method == 'nmi' || method == 'var_info' || method == 'nvi') {
@@ -2270,7 +2333,7 @@ external_validation = function(true_labels, clusters, method = "adjusted_rand_in
 
         NMI = 1.0
 
-        NVI = 1.0
+        NVI = 0.0                                                           # a distance: 0.0 is the best value
       }
 
       else {
@@ -2304,10 +2367,10 @@ external_validation = function(true_labels, clusters, method = "adjusted_rand_in
     cat('F-measure                      :', round(2.0 * ((prec * rec) / (prec + rec)), 4), '\n')
     cat('----------------------------------------', '\n')
     #cat('accuracy                      :', round(sum(Diagonal) / length(true_labels), 4), '\n')
-    cat('accuracy OR rand-index         :', round((tp + tn) / (tp + fp + fn + tn), 4), '\n')
-    cat('adjusted-rand-index            :', round((tp - prod_comb) / (mean_comb - prod_comb), 4), '\n')
-    cat('jaccard-index                  :', round(tp / (tp + fp + fn), 4), '\n')
-    cat('fowlkes-mallows-index          :', round(sqrt((tp / ((tp + fp))) * (tp / (tp + fn))), 4), '\n')
+    cat('accuracy OR rand-index         :', round(rand_ind, 4), '\n')
+    cat('adjusted-rand-index            :', round(adj_rand_ind, 4), '\n')
+    cat('jaccard-index                  :', round(jaccard_ind, 4), '\n')
+    cat('fowlkes-mallows-index          :', round(fowlkes_ind, 4), '\n')
     cat('mirkin-metric                  :', round(2.0 * (fp + fn), 4), '\n')
     cat('----------------------------------------', '\n')
   }
@@ -2318,19 +2381,19 @@ external_validation = function(true_labels, clusters, method = "adjusted_rand_in
   # }
 
   if (method == "rand_index") {                                # http://stats.stackexchange.com/questions/89030/rand-index-calculation
-    return((tp + tn) / (tp + fp + fn + tn))
+    return(rand_ind)
   }
 
   if (method == "adjusted_rand_index") {
-    return((tp - prod_comb) / (mean_comb - prod_comb))         # https://github.com/scikit-learn/scikit-learn/blob/51a765a/sklearn/metrics/cluster/supervised.py#L90
+    return(adj_rand_ind)                                       # https://github.com/scikit-learn/scikit-learn/blob/51a765a/sklearn/metrics/cluster/supervised.py#L90
   }
 
   if (method == "jaccard_index") {
-    return(tp / (tp + fp + fn))                                # http://www.cs.ucsb.edu/~veronika/MAE/wagner07comparingclusterings.pdf
+    return(jaccard_ind)                                        # http://www.cs.ucsb.edu/~veronika/MAE/wagner07comparingclusterings.pdf
   }
 
   if (method == "fowlkes_mallows_index") {
-    return(sqrt((tp / ((tp + fp))) * (tp / (tp + fn))))        # https://en.wikipedia.org/wiki/Fowlkes%E2%80%93Mallows_index
+    return(fowlkes_ind)                                        # https://en.wikipedia.org/wiki/Fowlkes%E2%80%93Mallows_index
   }
 
   if (method == "mirkin_metric") {
@@ -2410,7 +2473,7 @@ center_scale = function(data, mean_center = TRUE, sd_scale = TRUE) {
 #' @param diagonal either TRUE or FALSE specifying if the diagonal of the distance matrix should be returned. If FALSE then the diagonal will be filled with NA's
 #' @param minkowski_p a numeric value specifying the minkowski parameter in case that method = "minkowski"
 #' @param threads the number of cores to run in parallel (if OpenMP is available)
-#' @return a matrix
+#' @return a matrix. If the data includes missing values, then each distance uses the columns where both rows are observed, and it is NaN if there is no such column (the \emph{mahalanobis} method does not accept missing values)
 #' @export
 #' @examples
 #'
@@ -2450,8 +2513,8 @@ distance_matrix = function(data, method = 'euclidean', upper = FALSE, diagonal =
 
 #' Affinity propagation clustering
 #'
-#' @param data a matrix. Either a similarity matrix (where number of rows equal to number of columns) or a 3-dimensional matrix where the 1st, 2nd and 3rd column correspond to (i-index, j-index, value) triplet of a similarity matrix.
-#' @param p a numeric vector of size 1 or size equal to the number of rows of the input matrix. See the details section for more information.
+#' @param data a matrix. Either a similarity matrix (where number of rows equal to number of columns) or a 3-dimensional matrix where the 1st, 2nd and 3rd column correspond to (i-index, j-index, value) triplet of a similarity matrix. The indices of the triplets start from 0. See the details section for more information.
+#' @param p a numeric vector of size 1 or size equal to the number of data points (the number of rows of a similarity matrix). See the details section for more information.
 #' @param maxits a numeric value specifying the maximum number of iterations (defaults to 1000)
 #' @param convits a numeric value. If the estimated exemplars stay fixed for convits iterations, the affinity propagation algorithm terminates early (defaults to 100)
 #' @param dampfact a float number specifying the update equation damping level in [0.5, 1). Higher values correspond to heavy damping, which may be needed if oscillations occur (defaults to 0.9)
@@ -2477,6 +2540,10 @@ distance_matrix = function(data, method = 'euclidean', upper = FALSE, diagonal =
 #' determined clusters have remained constant for a certain number of iterations... ( https://www.ncbi.nlm.nih.gov/pmc/articles/PMC5650075/  -- See chapter 2 )
 #'
 #' Excluding the main diagonal of the similarity matrix when calculating the median as preference ('p') value can be considered as another option too.
+#'
+#' If \emph{data} consists of (i, j, value) triplets, then \emph{value} is the similarity of data point i to data point j. The indices are whole numbers that start from 0 (subtract 1 from R indices), and the
+#' index 0 must appear at least once. The number of data points is the largest index plus 1, or the length of \emph{p} if \emph{p} is a vector. Pairs that are not included have a similarity of -Inf, so (i, j) and (j, i)
+#' are both needed if the similarities are symmetric. A matrix with 3 rows and 3 columns is always used as a similarity matrix.
 #'
 #' @references
 #' https://www.psi.toronto.edu/index.php?q=affinity%20propagation
@@ -2504,7 +2571,7 @@ AP_affinity_propagation = function(data, p, maxits = 1000, convits = 100, dampfa
 
   lst_res = affinity_propagation(data, p, maxits, convits, dampfact, details, nonoise, 2.2204e-16, time)
 
-  vec_clust = rep(NA, nrow(data))
+  vec_clust = rep(NA, lst_res$N)                                                 # 'data' can have more (or fewer) rows than data points if it consists of triplets
   ap_clust = lst_res$clusters
   nams_ap_clust = names(ap_clust)
 
@@ -2521,7 +2588,7 @@ AP_affinity_propagation = function(data, p, maxits = 1000, convits = 100, dampfa
 
 #' Affinity propagation preference range
 #'
-#' @param data a matrix. Either a similarity matrix (where number of rows equal to number of columns) or a 3-dimensional matrix where the 1st, 2nd and 3rd column correspond to (i-index, j-index, value) triplet of a similarity matrix.
+#' @param data a matrix. Either a similarity matrix (where number of rows equal to number of columns) or a 3-dimensional matrix where the 1st, 2nd and 3rd column correspond to (i-index, j-index, value) triplet of a similarity matrix. The indices of the triplets start from 0. See the details section for more information.
 #' @param method a character string specifying the preference range method to use. One of 'exact', 'bound'. See the details section for more information.
 #' @param threads an integer specifying the number of cores to run in parallel ( applies only if \emph{method} is set to 'exact' which is more computationally intensive )
 #' @export
@@ -2532,7 +2599,8 @@ AP_affinity_propagation = function(data, p, maxits = 1000, convits = 100, dampfa
 #' the similarity of data point i to k need not be equal to the similarity of data point k to i). These may be passed in an NxN matrix of similarities, \emph{data}, where data(i,k) is the similarity of
 #' point i to point k. In fact, only a smaller number of relevant similarities need to be provided, in which case the others are assumed to be -Inf. M similarity values are known, can be passed
 #' in an Mx3 matrix \emph{data}, where each row of \emph{data} contains a pair of data point indices and a corresponding similarity value: data(j,3) is the similarity of data point data(j,1) to
-#' data point data(j,2).
+#' data point data(j,2). The indices are whole numbers that start from 0 (subtract 1 from R indices), the index 0 must appear at least once, and the number of data points is the largest index plus 1. The similarity
+#' of a data point to itself is 0 if it is not included. A matrix with 3 rows and 3 columns is always used as a similarity matrix.
 #'
 #' A single-cluster solution may not exist, in which case pmin is set to NaN. The \emph{AP_preferenceRange} uses one of the methods below to compute pmin and pmax:
 #'

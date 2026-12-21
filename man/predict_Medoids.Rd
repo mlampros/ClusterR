@@ -29,13 +29,17 @@ predict_Medoids(
 
 \item{threads}{an integer specifying the number of cores to run in parallel. Openmp will be utilized to parallelize the number of initializations (num_init)}
 
-\item{object, newdata, ...}{arguments for the `predict` generic}
+\item{object, newdata, ...}{arguments for the `predict` generic. The \emph{minkowski_p} of the fit is used, unless another value is given}
 }
 \value{
 a list with the following attributes will be returned : clusters, fuzzy_clusters (if fuzzy = TRUE), dissimilarity.
 }
 \description{
 Predictions for the Medoid functions
+}
+\details{
+If the distance_metric is \emph{mahalanobis}, then the \emph{predict_Medoids} function uses the covariance of the new data, so that the result for a row depends on the other rows, and a single row is an error.
+The \emph{predict} method uses the covariance of the training data, which is included in the fitted object.
 }
 \examples{
 

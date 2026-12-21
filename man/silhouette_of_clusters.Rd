@@ -17,6 +17,9 @@ a list object where the first sublist is the 'silhouette summary', the second su
 \description{
 Silhouette width based on pre-computed clusters
 }
+\details{
+The silhouette width is 0 for the only member of a cluster, and for all observations if there is a single cluster. The intra-cluster dissimilarity of the only member of a cluster is 0.
+}
 \examples{
 
 data(dietary_survey_IBS)

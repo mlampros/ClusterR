@@ -17,7 +17,7 @@ Cluster_Medoids(
 )
 }
 \arguments{
-\item{data}{matrix or data frame. The data parameter can be also a dissimilarity matrix, where the main diagonal equals 0.0 and the number of rows equals the number of columns}
+\item{data}{matrix or data frame. The data parameter can be also a dissimilarity matrix, where the main diagonal equals 0.0 and the number of rows equals the number of columns. Any other matrix, also a square one, is clustered by the distances of its rows}
 
 \item{clusters}{the number of clusters}
 
@@ -36,7 +36,7 @@ Cluster_Medoids(
 \item{seed}{`r lifecycle::badge("deprecated")` `seed` (integer value for random number generator (RNG)) is no longer supported and will be removed in version 1.4.0}
 }
 \value{
-a list with the following attributes: medoids, medoid_indices, best_dissimilarity, dissimilarity_matrix, clusters, fuzzy_probs (if fuzzy = TRUE), silhouette_matrix, clustering_stats
+a list with the following attributes: medoids, medoid_indices, best_dissimilarity, dissimilarity_matrix, clusters, fuzzy_probs (if fuzzy = TRUE), silhouette_matrix, clustering_stats, distance_metric, minkowski_p, inv_cov (the inverse covariance of the data if distance_metric = "mahalanobis"). The medoids are a matrix with one row for each cluster, or the medoid indices if the data is a dissimilarity matrix
 }
 \description{
 Partitioning around medoids
@@ -44,6 +44,9 @@ Partitioning around medoids
 \details{
 Due to the fact that I didn't have access to the book 'Finding Groups in Data, Kaufman and Rousseeuw, 1990' (which includes the exact algorithm) I implemented the 'Cluster_Medoids' function based on the paper 'Clustering in an Object-Oriented Environment' (see 'References').
 Therefore, the 'Cluster_Medoids' function is an approximate implementation and not an exact one. Furthermore, in comparison to k-means clustering, the function 'Cluster_Medoids' is more robust, because it minimizes the sum of unsquared dissimilarities. Moreover, it doesn't need initial guesses for the cluster centers.
+
+In the 'silhouette_matrix' the intra-cluster dissimilarity and the silhouette width of the only member of a cluster are 0. If the result has a single cluster although more were requested (for instance if all rows are identical),
+then the silhouette widths are 0, and the neighbor cluster and the outer-cluster dissimilarity are NA.
 }
 \examples{
 

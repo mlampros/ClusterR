@@ -41,7 +41,7 @@ MiniBatchKmeans(
 
 \item{CENTROIDS}{a matrix of initial cluster centroids. The rows of the CENTROIDS matrix should be equal to the number of clusters and the columns should be equal to the columns of the data}
 
-\item{tol}{a float number. If, in case of an iteration (iteration > 1 and iteration < max_iters) 'tol' is greater than the squared norm of the centroids, then kmeans has converged}
+\item{tol}{a float number. The algorithm stops if the norm of the change of the centroids in one iteration is smaller than 'tol'}
 
 \item{tol_optimal_init}{tolerance value for the 'optimal_init' initializer. The higher this value is, the far appart from each other the centroids are.}
 

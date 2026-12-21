@@ -42,7 +42,7 @@ Clara_Medoids(
 \item{seed}{integer value for random number generator (RNG)}
 }
 \value{
-a list with the following attributes : medoids, medoid_indices, sample_indices, best_dissimilarity, clusters, fuzzy_probs (if fuzzy = TRUE), clustering_stats, dissimilarity_matrix, silhouette_matrix
+a list with the following attributes : medoids, medoid_indices, sample_indices, best_dissimilarity, clusters, fuzzy_probs (if fuzzy = TRUE), clustering_stats, dissimilarity_matrix, silhouette_matrix, distance_metric, minkowski_p, inv_cov (the inverse covariance of the data if distance_metric = "mahalanobis")
 }
 \description{
 Clustering large applications
