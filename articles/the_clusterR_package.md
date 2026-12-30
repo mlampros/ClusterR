@@ -403,7 +403,7 @@ t = end - start
 cat('time to complete :', t, attributes(t)$units, '\n')
 ```
 
-    ## time to complete : 1.01039 secs
+    ## time to complete : 1.312292 secs
 
 ``` r
 
@@ -454,7 +454,7 @@ t = end - start
 cat('time to complete :', t, attributes(t)$units, '\n')
 ```
 
-    ## time to complete : 1.07058 secs
+    ## time to complete : 1.074427 secs
 
 ``` r
 
@@ -679,7 +679,7 @@ t = end - start
 cat('time to complete :', t, attributes(t)$units, '\n')
 ```
 
-    ## time to complete : 0.8826513 secs
+    ## time to complete : 1.028255 secs
 
   
 
@@ -706,7 +706,7 @@ t = end - start
 cat('time to complete :', t, attributes(t)$units, '\n')
 ```
 
-    ## time to complete : 2.837415 secs
+    ## time to complete : 3.678747 secs
 
   
 
