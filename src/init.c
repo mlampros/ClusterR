@@ -51,7 +51,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_ClusterR_dissim_mat",                  (DL_FUNC) &_ClusterR_dissim_mat,                   7},
     {"_ClusterR_evaluation_rcpp",             (DL_FUNC) &_ClusterR_evaluation_rcpp,              3},
     {"_ClusterR_inverse_covariance",          (DL_FUNC) &_ClusterR_inverse_covariance,           1},
-    {"_ClusterR_mini_batch_kmeans",          (DL_FUNC) &_ClusterR_mini_batch_kmeans,           13},
+    {"_ClusterR_mini_batch_kmeans",           (DL_FUNC) &_ClusterR_mini_batch_kmeans,           13},
     {"_ClusterR_opt_clust_fK",                (DL_FUNC) &_ClusterR_opt_clust_fK,                 3},
     {"_ClusterR_predict_MGausDPDF",           (DL_FUNC) &_ClusterR_predict_MGausDPDF,            5},
     {"_ClusterR_predict_MGausDPDF_full",      (DL_FUNC) &_ClusterR_predict_MGausDPDF_full,       5},

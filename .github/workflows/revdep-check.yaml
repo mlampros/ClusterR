@@ -1,0 +1,152 @@
+# Reverse dependency check: do the CRAN packages that use this package still pass their own
+# checks with the code of this commit?
+#
+#   plan    finds the dependents on CRAN (Depends, Imports, LinkingTo and Suggests; live, so new
+#           ones are included) and splits them into groups that run in parallel
+#   check   runs R CMD check on every dependent twice, with the CRAN version of this package and
+#           with this commit, and compares the two; a new problem is checked a second time
+#   report  writes the summary of the run and opens, updates or closes one issue per dependent
+#
+# R version: release on a push to main/master; R-devel (as CRAN) on a push to 'release' or
+# 'release/...'; your choice with the "Run workflow" button.
+# A problem in a dependent does not make the run fail: see the summary and the issues.
+# The scripts are in .github/revdep/
+
+name: revdep-check
+
+on:
+  push:
+    branches: [main, master, release, "release/**"]
+    paths:
+      - "R/**"
+      - "src/**"
+      - "inst/include/**"
+      - "DESCRIPTION"
+      - "NAMESPACE"
+      - ".github/revdep/**"
+      - ".github/workflows/revdep-check.yaml"
+  workflow_dispatch:
+    inputs:
+      r-version:
+        description: "R version"
+        type: choice
+        options: [release, devel]
+        default: devel
+      packages:
+        description: "Only these dependents (space separated; empty: all)"
+        type: string
+        default: ""
+      issues:
+        description: "Open, update and close issues"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: revdep-check-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  R_VERSION: ${{ inputs.r-version || (startsWith(github.ref_name, 'release') && 'devel' || 'release') }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      groups: ${{ steps.plan.outputs.groups }}
+      dependents: ${{ steps.plan.outputs.dependents }}
+      r-version: ${{ env.R_VERSION }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          use-public-rspm: true
+
+      - name: Install jsonlite
+        run: install.packages("jsonlite")
+        shell: Rscript {0}
+
+      - name: Find the dependents on CRAN
+        id: plan
+        env:
+          REVDEP_PACKAGES: ${{ inputs.packages }}
+          REVDEP_GROUP_SIZE: "4"
+        run: Rscript .github/revdep/plan.R
+
+  check:
+    needs: plan
+    if: needs.plan.outputs.dependents != ''
+    runs-on: ubuntu-latest
+    name: check ${{ matrix.packages }}
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.groups) }}
+    env:
+      REVDEP_PACKAGES: ${{ matrix.packages }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false   # the code of other packages runs in this job
+
+      - uses: r-lib/actions/setup-pandoc@v2
+
+      # R-devel uses the binary packages that were built for the R release: compiling
+      # everything from source would take hours (same setting as in R-CMD-check.yaml)
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: ${{ needs.plan.outputs.r-version }}
+          http-user-agent: release
+          use-public-rspm: true
+
+      - name: Install the packages that the dependents need
+        run: Rscript .github/revdep/install.R
+
+      - name: Check the dependents with the CRAN version and with this commit
+        run: Rscript .github/revdep/check.R
+
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: revdep-${{ matrix.group }}
+          path: revdep-results/
+          if-no-files-found: ignore
+
+  report:
+    needs: [plan, check]
+    if: ${{ !cancelled() && needs.plan.outputs.dependents != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          use-public-rspm: true
+
+      - name: Install jsonlite
+        run: install.packages("jsonlite")
+        shell: Rscript {0}
+
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: revdep-*
+          path: revdep-results
+          merge-multiple: true
+
+      - name: Summary and issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVDEP_DEPENDENTS: ${{ needs.plan.outputs.dependents }}
+          REVDEP_R_VERSION: ${{ needs.plan.outputs.r-version }}
+          REVDEP_ISSUES: ${{ github.event_name == 'push' || inputs.issues }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: Rscript .github/revdep/report.R

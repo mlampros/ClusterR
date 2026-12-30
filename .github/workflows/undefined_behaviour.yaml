@@ -1,0 +1,110 @@
+# Undefined behaviour and memory errors in the package's compiled code (src/), checked in the
+# R-hub v2 sanitizer containers (R-devel built with the sanitizers, as in CRAN's extra checks).
+#   gcc-asan     GCC, AddressSanitizer + UndefinedBehaviorSanitizer
+#   clang-asan   clang, AddressSanitizer
+#   clang-ubsan  clang, UndefinedBehaviorSanitizer
+#   valgrind     commented out (too slow); to enable it, uncomment "- valgrind" in the matrix
+#                and set timeout-minutes to 60
+# The job fails when R CMD check fails or when a sanitizer report appears in the logs
+# (UBSAN prints "runtime error:" but does not stop R, so R CMD check alone would pass).
+# The logs are uploaded as an artifact of each job.
+
+name: undefined_behaviour
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    paths: ["src/**", "tests/**", "R/**", "DESCRIPTION", ".github/workflows/undefined_behaviour.yaml"]
+  pull_request:
+    branches: [main, master]
+    paths: ["src/**", "tests/**", "R/**", "DESCRIPTION", ".github/workflows/undefined_behaviour.yaml"]
+
+permissions: read-all
+
+concurrency:
+  group: undefined-behaviour-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    name: ${{ matrix.platform }}
+    timeout-minutes: 30
+    container:
+      image: ghcr.io/r-hub/containers/${{ matrix.platform }}:latest
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - gcc-asan
+          - clang-asan
+          - clang-ubsan
+          # - valgrind
+    env:
+      _R_CHECK_FORCE_SUGGESTS_: "false"
+      _R_CHECK_CRAN_INCOMING_: "false"
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: R version
+        run: R --version | head -n 1
+
+      # pak also installs the system libraries the R packages need (apt on Ubuntu, dnf on
+      # Fedora), e.g. libuv for fs, which testthat needs through pkgload.
+      - name: Install dependencies (Depends, Imports, LinkingTo) and testthat
+        shell: Rscript {0}
+        env:
+          PKG_SYSREQS: "true"
+        run: |
+          options(repos = c(CRAN = "https://cloud.r-project.org"), Ncpus = max(1L, parallel::detectCores()))
+          install.packages("pak", repos = sprintf("https://r-lib.github.io/p/pak/stable/%s/%s/%s",
+                                                  .Platform$pkgType, R.Version()$os, R.Version()$arch))
+          pak::local_install_deps(".", dependencies = c("Depends", "Imports", "LinkingTo"), upgrade = FALSE)
+          pak::pkg_install("testthat", upgrade = FALSE)
+          if (!requireNamespace("testthat", quietly = TRUE)) stop("testthat could not be installed (see the log above)")
+
+      - name: R CMD build and check
+        run: |
+          PKG=$(sed -n 's/^Package:[[:space:]]*//p' DESCRIPTION)
+          mkdir -p check
+          R CMD build --no-build-vignettes --no-manual .
+          EXTRA=""
+          if [ "${{ matrix.platform }}" = "valgrind" ]; then EXTRA="--use-valgrind"; fi
+          set +e
+          R CMD check --no-manual --ignore-vignettes $EXTRA -o check "${PKG}"_*.tar.gz
+          echo "$?" > check/exit_code
+          exit 0
+
+      - name: Look for sanitizer reports
+        run: |
+          PKG=$(sed -n 's/^Package:[[:space:]]*//p' DESCRIPTION)
+          DIR="check/${PKG}.Rcheck"
+          PATTERN='runtime error:|AddressSanitizer|LeakSanitizer|UndefinedBehaviorSanitizer'
+          if [ "${{ matrix.platform }}" = "valgrind" ]; then
+            PATTERN="$PATTERN|Invalid read|Invalid write|definitely lost"
+          fi
+          FILES=$(ls "$DIR"/00check.log "$DIR"/00install.out "$DIR"/*-Ex.Rout "$DIR"/tests*/*.Rout* 2>/dev/null)
+          FOUND=0
+          if [ -n "$FILES" ] && grep -E -n -B2 -A20 "$PATTERN" $FILES; then FOUND=1; fi
+          CODE=$(cat check/exit_code 2>/dev/null || echo 1)
+          echo "R CMD check exit code: $CODE"
+          if [ "$FOUND" = "1" ]; then echo "::error::sanitizer report found (see above and the logs artifact)"; fi
+          if [ "$CODE" != "0" ]; then
+            echo "::error::R CMD check failed"
+            tail -n 60 "$DIR"/00check.log 2>/dev/null || true
+          fi
+          if [ "$FOUND" = "1" ] || [ "$CODE" != "0" ]; then exit 1; fi
+          echo "No sanitizer reports."
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sanitizer-logs-${{ matrix.platform }}
+          path: |
+            check/*.Rcheck/00check.log
+            check/*.Rcheck/00install.out
+            check/*.Rcheck/*-Ex.Rout
+            check/*.Rcheck/tests*/*.Rout*
+          if-no-files-found: ignore
