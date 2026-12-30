@@ -54,34 +54,69 @@ diagnose <- function(r) {
   has <- function(p) grepl(p, text)
   if (length(r$api_changes) && has("could not find function|not an exported object|unused argument|not exported by")) {
     list(kind = "A function or an argument is gone",
-         mine = "Keep the old name or argument for one more version, with a `lifecycle` deprecation warning.",
-         theirs = "Use the new name or argument. To support both versions, test `utils::packageVersion(\"%s\")` first.")
+         mine = "The old name or argument can stay for one more version, with a `lifecycle` deprecation warning.",
+         theirs = "The code needs the new name or argument. A test of `utils::packageVersion(\"%s\")` makes it work with both versions.")
   } else if (has("caught segfault|memory not mapped|AddressSanitizer|\\*\\*\\* abort")) {
     list(kind = "R crashed",
-         mine = "Treat this as a bug in %s: a call from R code must never end the session.",
-         theirs = "Nothing, unless the crash is in their own compiled code (see the traceback).")
+         mine = "This is a bug in %s: a call from R code must never end the session.",
+         theirs = "No change is needed, unless the crash is in its own compiled code (see the traceback).")
   } else if (has("compilation (terminated|failed)|fatal error:|undefined symbol|error: .* (was not declared|has no member)")) {
     list(kind = "The compiled code does not build or load",
-         mine = "Check the changes in `inst/include/` and `src/`: were functions, methods or their arguments removed or renamed? Keep the old ones if you can.",
-         theirs = "Call the new C++ function or method, and set the version it needs in `LinkingTo`.")
+         mine = "Functions, methods or arguments in `inst/include/` or `src/` were probably removed or renamed. The old ones can stay next to the new ones.",
+         theirs = "The code needs the new C++ function or method, and `LinkingTo` the version that has it.")
   } else if (only_compare) {
     list(kind = "A result changed: the tests compare with fixed values",
-         mine = "If the change is not intended, it is a bug in %s: fix it and add the case as a test here.",
+         mine = "The change is then a bug in %s, and the failing check is a useful test case for the fix.",
          theirs = paste(
-           "Make the tests independent of the exact result, so that they pass with both versions of %s (then they can release first):",
-           "- compare with a direct call of the same %s function in the test, instead of numbers that were typed in,",
-           "- or raise `tolerance` if the difference is only small,",
-           "- or test properties that always hold (size, names, range of the values),",
-           "- cluster labels are arbitrary: renumber them in the same way on both sides before comparing.", sep = "\n"))
+           "Tests that do not depend on the exact result pass with both versions of %s. Ways to get there:",
+           "- a comparison with a direct call of the same %s function in the test, instead of numbers that were typed in,",
+           "- a larger `tolerance` if the difference is only small,",
+           "- a test of properties that always hold (size, names, range of the values),",
+           "- the same numbering of the clusters on both sides before comparing, because cluster labels are arbitrary.", sep = "\n"))
   } else if (length(r$failures)) {
     list(kind = "A test stops with an error or fails in another way",
-         mine = "Run the test code below with both versions. If a call that worked before now stops, and NEWS.md does not say so, it is a bug in %s.",
-         theirs = "If the new error is intended (for example for invalid input), change the call in their code or test.")
+         mine = "A call that worked before and now stops, without an entry in NEWS.md, is a bug in %s. The test code above shows the call.",
+         theirs = "The call in the code or test needs a change if the new error is intended, for example for invalid input.")
   } else {
     list(kind = "Another check got worse",
-         mine = "Read the output below and compare the logs of both versions.",
+         mine = "The output above and the logs of both versions show the difference.",
          theirs = "Depends on the output below.")
   }
+}
+
+# One row per failing check: the fixed value in the test and the value it gets now
+adjust_table <- function(r, mirror) {
+  cell <- function(x) {
+    x <- gsub("\\s+", " ", gsub("[`|<>@]", "", x))
+    if (nchar(x) > 90) paste0(substr(x, 1, 87), "...") else x
+  }
+  rows <- vapply(r$failures, function(f) {
+    m <- regmatches(f$message, regexec("^Expected (.*?) to (?:equal|be identical to|be equal to) (.*?)\\.\n", f$message, perl = TRUE))[[1]]
+    now <- regmatches(f$message, regexec("`actual[^`]*`: *([^\n]*)", f$message))[[1]]
+    was <- regmatches(f$message, regexec("`expected[^`]*`: *([^\n]*)", f$message))[[1]]
+    where <- sprintf("%s, line %d", f$file, f$line)
+    if (!is.null(f$path)) where <- sprintf("[%s](%s%s#L%d)", where, mirror, f$path, f$line)
+    code <- function(x) if (length(x) == 2 && nzchar(x[2])) paste0("`", cell(x[2]), "`") else "see the details"
+    sprintf("| %s | %s | %s | %s |", where, if (length(m)) paste0("`", cell(m[2]), "`") else cell(f$test), code(was), code(now))
+  }, "")
+  c(sprintf("| Test in %s | What it checks | Fixed value in the test | Value with %s %s |", r$package, pkg, r$new_version),
+    "|---|---|---|---|", rows)
+}
+
+# What the authors of the dependent have to change: the checks, then the fix from fixes/ if there
+# is one, otherwise general advice
+to_adjust <- function(r, d, mirror) {
+  patch <- file.path(".github", "revdep", "fixes", paste0(r$package, ".patch"))
+  c(sprintf("## What %s has to adjust", r$package), "",
+    sprintf("These adjustments are needed only if the change in %s is intended.", pkg), "",
+    if (length(r$failures)) c(adjust_table(r, mirror), ""),
+    if (!is.null(r$fix) && file.exists(patch)) c(
+      switch(r$fix,
+             "passes with both" = sprintf("**This change fixes it.** It was tested in this run: with it, %s passes with %s %s and %s, so it can be released before the new %s.",
+                                          r$package, pkg, r$old_version, r$new_version, pkg),
+             sprintf("**Proposed change.** Result of its test in this run: %s.", r$fix)),
+      "", block(readLines(patch, warn = FALSE), "diff", 12000), "")
+    else c(d$theirs, "", "_This is general advice for this kind of problem. No fix was tested._", ""))
 }
 
 issue_body <- function(r) {
@@ -102,12 +137,15 @@ issue_body <- function(r) {
   c(sprintf("[%s](https://CRAN.R-project.org/package=%s) %s passes its checks with %s %s (CRAN) and has new problems with %s. Both checks of the new version showed them.",
             r$package, r$package, r$version, pkg, r$old_version, r$new_version),
     "",
-    "## Who does what", "",
-    sprintf("1. **You (%s)** decide if the change is intended, see \"Whose problem is it?\" below.", pkg),
-    sprintf("2. **If it is intended**, the authors of %s have to change %s. You tell them what to change, before you submit %s to CRAN. Nobody was told automatically.",
-            r$package, if (length(r$failures)) "their tests or code" else "their package", pkg),
-    sprintf("3. **If it is not intended**, you fix %s, and %s has nothing to do.", pkg, r$package),
+    "## Which package needs a change", "",
+    sprintf("- **%s**, if the change in %s is intended: %s the adjustments below, and %s stays as it is.",
+            r$package, pkg, if (length(r$failures)) "its tests or code need" else "it needs", pkg),
+    sprintf("- **%s**, if the change is not intended: it is then a bug in %s, and %s needs no change.", pkg, pkg, r$package),
     "",
+    "\"Is the change intended?\" below lists the entries of NEWS.md that can explain it.",
+    "",
+    to_adjust(r, d, mirror),
+    "## Details", "",
     "| | |", "|---|---|",
     sprintf("| Uses %s in | %s |", pkg, paste(unlist(r$uses_as), collapse = ", ")),
     sprintf("| %s functions in its code | %s |", pkg, code_list(r$functions$package)),
@@ -116,21 +154,18 @@ issue_body <- function(r) {
     sprintf("| Checked with | %s |", r$r_version),
     sprintf("| Run and logs | %s |", run_url),
     "",
-    "## What broke", "",
+    "### What broke", "",
     sprintf("**%s.**", d$kind), "",
     failures,
     unlist(lapply(others, function(p) c(sprintf("**%s**: %s", p$level, gsub("[`@<>]", "", p$check)), "", block(p$text), ""))),
-    "## Whose problem is it?", "",
+    "### Is the change intended?", "",
     if (length(news)) c(
       sprintf("NEWS.md of %s has these entries for the functions that %s uses. If one of them explains the change, it is **intended** and the fix belongs in %s; if not, it is a **bug in %s**:",
               r$new_version, r$package, r$package, pkg), "", news, "")
-    else c(sprintf("NEWS.md of %s has no entry for the functions that %s uses. Until you find the reason, treat this as a **bug in %s**.",
+    else c(sprintf("NEWS.md of %s has no entry for the functions that %s uses. The reason is not known; it can be a **bug in %s**.",
                    r$new_version, r$package, pkg), ""),
     if (length(r$api_changes)) c("Functions or arguments that are gone since the CRAN version:", "", paste("-", unlist(r$api_changes)), ""),
-    "## How to fix it", "",
-    sprintf("**In %s:** %s", pkg, d$mine), "",
-    sprintf("**In %s:** %s", r$package, d$theirs), "",
-    "_This is general advice for this kind of problem. No fix was tested._", "",
+    sprintf("### If it is not intended: %s", pkg), "", d$mine, "",
     sprintf("This issue is updated by each run of `revdep-check` and closed when %s passes again.", r$package),
     # read back by the next run
     sprintf("<!-- revdep package=%s version=%s -->", r$package, r$new_version))

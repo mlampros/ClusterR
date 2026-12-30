@@ -1,6 +1,8 @@
 # Checks each dependent in REVDEP_PACKAGES twice, with the CRAN version of this package ("old")
 # and with this commit ("new"), and writes the comparison to revdep-results/<dependent>.json
 # (logs next to it). Input: REVDEP_PACKAGES, REVDEP_REPO (optional).
+# If a dependent has new problems and .github/revdep/fixes/<dependent>.patch exists (a change for
+# the dependent, made with git diff in its folder), the patch is tested with both versions too.
 
 repo <- Sys.getenv("REVDEP_REPO", "https://cloud.r-project.org")
 dependents <- strsplit(trimws(Sys.getenv("REVDEP_PACKAGES")), "[[:space:],]+")[[1]]
@@ -108,6 +110,25 @@ run_check <- function(tarball, which) {
     stop("it cannot be installed with the CRAN version either", call. = FALSE)
   }
   res
+}
+
+# Does the dependent pass with both versions after the patch in fixes/?
+test_fix <- function(dep, src, old, patch) {
+  dir <- file.path(work, "fixed")
+  unlink(dir, recursive = TRUE)
+  dir.create(dir)
+  file.copy(src, dir, recursive = TRUE)
+  here <- setwd(file.path(dir, dep))
+  on.exit(setwd(here))
+  if (system2("patch", c("-p1", "--forward", "-i", shQuote(patch))) != 0) return("does not apply")
+  unlink("MD5")
+  setwd(dir)
+  r_cmd("build", "--no-build-vignettes", "--no-manual", dep)
+  tar <- normalizePath(list.files(dir, "\\.tar\\.gz$", full.names = TRUE)[1])
+  setwd(here)
+  cat("  testing the fix in fixes/", basename(patch), "\n", sep = "")
+  ok <- vapply(c("old", "new"), function(w) !length(new_problems(old, run_check(tar, w))$problems), NA)
+  if (all(ok)) "passes with both" else if (ok[["new"]]) "passes with the new version only" else "still fails"
 }
 
 # The test_that() block around a failing line, with that line marked
@@ -226,6 +247,11 @@ for (dep in dependents) {
     result$status <- if (length(found$problems)) "broken" else if (result$rerun) "random" else "ok"
     result$problems <- found$problems
     result$failures <- lapply(found$failures, function(f) test_code(src, f))
+    patch <- file.path(getwd(), ".github", "revdep", "fixes", paste0(dep, ".patch"))
+    if (result$status == "broken" && file.exists(patch)) {
+      result$fix <- tryCatch(test_fix(dep, src, old, patch), error = function(e) paste("could not be tested:", conditionMessage(e)))
+      cat("  fix:", result$fix, "\n")
+    }
     if (result$status != "ok") {
       for (w in names(lib)) {
         log <- file.path(work, paste0("check_", w), paste0(dep, ".Rcheck"))

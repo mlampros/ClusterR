@@ -60,8 +60,21 @@ jobs:
           options(repos = c(CRAN = "https://cloud.r-project.org"), Ncpus = max(1L, parallel::detectCores()))
           install.packages("pak", repos = sprintf("https://r-lib.github.io/p/pak/stable/%s/%s/%s",
                                                   .Platform$pkgType, R.Version()$os, R.Version()$arch))
-          pak::local_install_deps(".", dependencies = c("Depends", "Imports", "LinkingTo"), upgrade = FALSE)
-          pak::pkg_install("testthat", upgrade = FALSE)
+          # A CRAN download can fail for a moment: up to 5 tries, every second one from the main
+          # CRAN server. What was already downloaded is kept.
+          retry <- function(install) {
+            servers <- c("https://cloud.r-project.org", "https://cran.r-project.org")
+            for (i in 1:5) {
+              options(repos = c(CRAN = servers[(i - 1) %% 2 + 1]))
+              failed <- tryCatch({ install(); NULL }, error = function(e) e)
+              if (is.null(failed)) return(invisible())
+              message("Try ", i, " of 5 failed: ", conditionMessage(failed))
+              if (i < 5) Sys.sleep(20 * i)
+            }
+            stop(failed)
+          }
+          retry(function() pak::local_install_deps(".", dependencies = c("Depends", "Imports", "LinkingTo"), upgrade = FALSE))
+          retry(function() pak::pkg_install("testthat", upgrade = FALSE))
           if (!requireNamespace("testthat", quietly = TRUE)) stop("testthat could not be installed (see the log above)")
 
       - name: R CMD build and check
