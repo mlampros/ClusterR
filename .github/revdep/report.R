@@ -89,8 +89,8 @@ issue_body <- function(r) {
   used <- unique(unlist(c(r$functions$package, r$functions$tests)))
   news <- news_entries(used)
   mirror <- sprintf("https://github.com/cran/%s/blob/%s/", r$package, r$version)
-  tracker <- if (grepl("^https://", r$bug_reports)) sprintf("[issue tracker](%s)", r$bug_reports)
-             else "no issue tracker, the address is on its CRAN page"
+  tracker <- if (grepl("^https://", r$bug_reports)) sprintf("[where to report problems to them](%s)", r$bug_reports)
+             else "contact address on its CRAN page"
 
   failures <- unlist(lapply(r$failures, function(f) c(
     sprintf("**%s**, line %d: \"%s\"%s", f$file, f$line, gsub("[`@<>\\[\\]]", "", f$test, perl = TRUE),
@@ -101,6 +101,12 @@ issue_body <- function(r) {
 
   c(sprintf("[%s](https://CRAN.R-project.org/package=%s) %s passes its checks with %s %s (CRAN) and has new problems with %s. Both checks of the new version showed them.",
             r$package, r$package, r$version, pkg, r$old_version, r$new_version),
+    "",
+    "## Who does what", "",
+    sprintf("1. **You (%s)** decide if the change is intended, see \"Whose problem is it?\" below.", pkg),
+    sprintf("2. **If it is intended**, the authors of %s have to change %s. You tell them what to change, before you submit %s to CRAN. Nobody was told automatically.",
+            r$package, if (length(r$failures)) "their tests or code" else "their package", pkg),
+    sprintf("3. **If it is not intended**, you fix %s, and %s has nothing to do.", pkg, r$package),
     "",
     "| | |", "|---|---|",
     sprintf("| Uses %s in | %s |", pkg, paste(unlist(r$uses_as), collapse = ", ")),

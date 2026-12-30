@@ -191,7 +191,7 @@ testthat::test_that("Clara_Medoids() takes every sample as raw data, for each sa
 testthat::test_that("Optimal_Clusters_Medoids() gives the same values for square raw data and for its distances", {
 
   set.seed(4)
-  x = matrix(rnorm(400), 20)
+  x = matrix(as.numeric(sample(-50:50, 400, replace = TRUE)), 20)                # whole numbers: R and C++ give exactly the same distances on every machine
   before = x + 0
 
   from_data = Optimal_Clusters_Medoids(x, 5, "euclidean", plot_clusters = FALSE)

@@ -44,8 +44,10 @@ if (length(sys)) {
 
 # install.packages, not pak: it goes on when one package fails, and it uses the setting of
 # setup-r that gives R-devel the binary packages of the R release
-missing <- setdiff(all, rownames(installed.packages()))
-if (length(missing)) install.packages(missing)
+for (i in 1:2) {   # twice, because a download can fail for a moment
+  missing <- setdiff(all, rownames(installed.packages()))
+  if (length(missing)) install.packages(missing)
+}
 failed <- setdiff(all, rownames(installed.packages()))
 if (length(failed)) cat("::warning::Not installed:", paste(failed, collapse = ", "), "\n")
 if (any(c("rcmdcheck", "jsonlite") %in% failed)) stop("The tools for the checks could not be installed")

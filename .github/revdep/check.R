@@ -28,9 +28,16 @@ r_cmd <- function(...) {
 }
 
 download_source <- function(p) {
-  file <- download.packages(p, work, repos = repo, type = "source", quiet = TRUE)
-  if (!nrow(file)) stop(p, " could not be downloaded from ", repo, call. = FALSE)
-  file[1, 2]
+  # A download can fail for a moment, also with "404 Not Found": try up to 5 times, waiting a
+  # little longer each time, and every second time from the main CRAN server
+  from <- if (nzchar(Sys.getenv("REVDEP_REPO"))) repo else c(repo, "https://cran.r-project.org")
+  for (i in 1:5) {
+    file <- tryCatch(download.packages(p, work, repos = from[(i - 1) %% length(from) + 1], type = "source", quiet = TRUE),
+                     error = function(e) matrix(character(), 0, 2))
+    if (nrow(file)) return(file[1, 2])
+    if (i < 5) { cat("  download of", p, "failed, trying again\n"); Sys.sleep(as.numeric(Sys.getenv("REVDEP_WAIT", "20")) * i) }
+  }
+  stop(p, " could not be downloaded from ", repo, call. = FALSE)
 }
 
 # testthat failures: "── Failure ('test-a.R:28:3'): name ───", then the message until the next rule

@@ -157,7 +157,9 @@ testthat::test_that("without exemplars the sums are 0 and the clusters are missi
 
 testthat::test_that("the clusters equal those of the algorithm in plain R, also for incomplete similarities", {
 
-  for (seed in 1:4) {
+  # not seed 1: the last bit of a number decides there between 3 and 5 clusters, so the result depends on the machine
+
+  for (seed in 2:5) {
 
     S = sim_matrix(12, seed)
     p = stats::median(S)
