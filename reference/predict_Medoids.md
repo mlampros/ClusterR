@@ -58,12 +58,21 @@ predict(object, newdata, fuzzy = FALSE, threads = 1, ...)
 
 - object, newdata, ...:
 
-  arguments for the \`predict\` generic
+  arguments for the \`predict\` generic. The *minkowski_p* of the fit is
+  used, unless another value is given
 
 ## Value
 
 a list with the following attributes will be returned : clusters,
 fuzzy_clusters (if fuzzy = TRUE), dissimilarity.
+
+## Details
+
+If the distance_metric is *mahalanobis*, then the *predict_Medoids*
+function uses the covariance of the new data, so that the result for a
+row depends on the other rows, and a single row is an error. The
+*predict* method uses the covariance of the training data, which is
+included in the fitted object.
 
 ## Author
 

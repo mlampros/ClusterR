@@ -52,7 +52,9 @@ distance_matrix(
 
 ## Value
 
-a matrix
+a matrix. If the data includes missing values, then each distance uses
+the columns where both rows are observed, and it is NaN if there is no
+such column (the *mahalanobis* method does not accept missing values)
 
 ## Examples
 

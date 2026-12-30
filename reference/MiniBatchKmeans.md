@@ -74,9 +74,8 @@ MiniBatchKmeans(
 
 - tol:
 
-  a float number. If, in case of an iteration (iteration \> 1 and
-  iteration \< max_iters) 'tol' is greater than the squared norm of the
-  centroids, then kmeans has converged
+  a float number. The algorithm stops if the norm of the change of the
+  centroids in one iteration is smaller than 'tol'
 
 - tol_optimal_init:
 

@@ -47,6 +47,19 @@ it returns also a summary statistics table
 This function uses external validation methods to evaluate the
 clustering results
 
+The *entropy* is the average entropy of the true labels within each
+cluster, divided by the logarithm of the number of true classes. It is
+between 0 (every cluster has a single class) and 1, and 0 if there is
+only one true class.
+
+If both vectors have a single group, or both have only groups with one
+member, the partitions are the same and every method returns its best
+value (1, or 0 for *mirkin_metric*, *entropy*, *var_info* and *nvi*). If
+only one of them has only groups with one member, the
+*fowlkes_mallows_index* is not defined (NaN).
+
+In case of missing values the function raises an error.
+
 ## Author
 
 Lampros Mouselimis

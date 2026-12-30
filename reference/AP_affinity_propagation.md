@@ -24,12 +24,14 @@ AP_affinity_propagation(
   a matrix. Either a similarity matrix (where number of rows equal to
   number of columns) or a 3-dimensional matrix where the 1st, 2nd and
   3rd column correspond to (i-index, j-index, value) triplet of a
-  similarity matrix.
+  similarity matrix. The indices of the triplets start from 0. See the
+  details section for more information.
 
 - p:
 
-  a numeric vector of size 1 or size equal to the number of rows of the
-  input matrix. See the details section for more information.
+  a numeric vector of size 1 or size equal to the number of data points
+  (the number of rows of a similarity matrix). See the details section
+  for more information.
 
 - maxits:
 
@@ -105,6 +107,15 @@ Excluding the main diagonal of the similarity matrix when calculating
 the median as preference ('p') value can be considered as another option
 too.
 
+If *data* consists of (i, j, value) triplets, then *value* is the
+similarity of data point i to data point j. The indices are whole
+numbers that start from 0 (subtract 1 from R indices), and the index 0
+must appear at least once. The number of data points is the largest
+index plus 1, or the length of *p* if *p* is a vector. Pairs that are
+not included have a similarity of -Inf, so (i, j) and (j, i) are both
+needed if the similarities are symmetric. A matrix with 3 rows and 3
+columns is always used as a similarity matrix.
+
 ## References
 
 https://www.psi.toronto.edu/index.php?q=affinity
@@ -129,8 +140,8 @@ str(ap)
 #> List of 10
 #>  $ K                  : int 13
 #>  $ N                  : num 100
-#>  $ netsim             : num -41124
-#>  $ dpsim              : num -34361
+#>  $ netsim             : num -41125
+#>  $ dpsim              : num -34362
 #>  $ expref             : num -6763
 #>  $ iterations         : int 200
 #>  $ exemplars          : int [1:13] 0 8 18 26 36 42 64 66 73 75 ...

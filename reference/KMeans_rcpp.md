@@ -96,6 +96,9 @@ If num_init \> 1 then KMeans_rcpp returns the attributes of the best
 initialization using as criterion the
 within-cluster-sum-of-squared-error.
 
+A cluster that has no observations in an iteration keeps its previous
+centroid.
+
 —————initializers———————-
 
 **optimal_init** : this initializer adds rows of the data incrementally,

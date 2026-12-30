@@ -403,7 +403,7 @@ t = end - start
 cat('time to complete :', t, attributes(t)$units, '\n')
 ```
 
-    ## time to complete : 1.823662 secs
+    ## time to complete : 1.01039 secs
 
 ``` r
 
@@ -454,7 +454,7 @@ t = end - start
 cat('time to complete :', t, attributes(t)$units, '\n')
 ```
 
-    ## time to complete : 0.9315503 secs
+    ## time to complete : 1.07058 secs
 
 ``` r
 
@@ -679,7 +679,7 @@ t = end - start
 cat('time to complete :', t, attributes(t)$units, '\n')
 ```
 
-    ## time to complete : 1.591856 secs
+    ## time to complete : 0.8826513 secs
 
   
 
@@ -706,7 +706,7 @@ t = end - start
 cat('time to complete :', t, attributes(t)$units, '\n')
 ```
 
-    ## time to complete : 6.62118 secs
+    ## time to complete : 2.837415 secs
 
   
 
@@ -741,6 +741,8 @@ the *Cluster_Medoids* function.
 Silhouette_Dissimilarity_Plot(cl_f, silhouette = TRUE)
 ```
 
+![](the_clusterR_package_files/figure-html/unnamed-chunk-22-1.png)
+
     ## [1] TRUE
 
   
@@ -755,6 +757,8 @@ Silhouette_Dissimilarity_Plot(cl_f, silhouette = TRUE)
 
 Silhouette_Dissimilarity_Plot(cl_e, silhouette = TRUE)
 ```
+
+![](the_clusterR_package_files/figure-html/unnamed-chunk-23-1.png)
 
     ## [1] TRUE
 

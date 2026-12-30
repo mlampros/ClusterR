@@ -15,7 +15,8 @@ AP_preferenceRange(data, method = "bound", threads = 1)
   a matrix. Either a similarity matrix (where number of rows equal to
   number of columns) or a 3-dimensional matrix where the 1st, 2nd and
   3rd column correspond to (i-index, j-index, value) triplet of a
-  similarity matrix.
+  similarity matrix. The indices of the triplets start from 0. See the
+  details section for more information.
 
 - method:
 
@@ -43,7 +44,12 @@ similarities need to be provided, in which case the others are assumed
 to be -Inf. M similarity values are known, can be passed in an Mx3
 matrix *data*, where each row of *data* contains a pair of data point
 indices and a corresponding similarity value: data(j,3) is the
-similarity of data point data(j,1) to data point data(j,2).
+similarity of data point data(j,1) to data point data(j,2). The indices
+are whole numbers that start from 0 (subtract 1 from R indices), the
+index 0 must appear at least once, and the number of data points is the
+largest index plus 1. The similarity of a data point to itself is 0 if
+it is not included. A matrix with 3 rows and 3 columns is always used as
+a similarity matrix.
 
 A single-cluster solution may not exist, in which case pmin is set to
 NaN. The *AP_preferenceRange* uses one of the methods below to compute

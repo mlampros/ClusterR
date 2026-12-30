@@ -35,13 +35,13 @@ Source:
 
 Mouselimis L (2026). *ClusterR: Gaussian Mixture Models, K-Means,
 Mini-Batch-Kmeans, K-Medoids and Affinity Propagation Clustering*. R
-package version 1.3.7, <https://CRAN.R-project.org/package=ClusterR>.
+package version 1.3.8, <https://CRAN.R-project.org/package=ClusterR>.
 
     @Manual{,
       title = {{ClusterR}: Gaussian Mixture Models, K-Means, Mini-Batch-Kmeans, K-Medoids and Affinity Propagation Clustering},
       author = {Lampros Mouselimis},
       year = {2026},
-      note = {R package version 1.3.7},
+      note = {R package version 1.3.8},
       url = {https://CRAN.R-project.org/package=ClusterR},
     }
 

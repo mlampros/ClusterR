@@ -1,5 +1,207 @@
 # Changelog
 
+## ClusterR 1.3.8
+
+- I fixed the distances of the
+  [`distance_matrix()`](https://mlampros.github.io/ClusterR/reference/distance_matrix.md)
+  function for data with missing values. Results can change:
+  - the distances were wrong if the data had missing values and more
+    than 16 columns
+  - two rows without a shared observed column now have the distance
+    `NaN` for every method. Before, `euclidean` and `manhattan` returned
+    0 and `chebyshev` ended the R session
+- The `canberra` and `jaccard_coefficient` distances no longer count
+  columns where both values are 0 as a difference, so identical rows
+  have a distance of 0. Results can change, also in the k-medoids
+  functions that use these distances.
+- The `mahalanobis` distance of the
+  [`distance_matrix()`](https://mlampros.github.io/ClusterR/reference/distance_matrix.md)
+  and
+  [`Cluster_Medoids()`](https://mlampros.github.io/ClusterR/reference/Cluster_Medoids.md)
+  functions is faster. The results are the same except for rounding,
+  unless the covariance is numerically singular (next entry).
+- I fixed the `mahalanobis` distance of
+  [`distance_matrix()`](https://mlampros.github.io/ClusterR/reference/distance_matrix.md)
+  and the k-medoids functions for data with more rows than columns and a
+  numerically singular covariance, for example if one column is the sum
+  of two others. Before, the inverse of the covariance could be invalid,
+  so the distances were wrong. The pseudo-inverse is now used, with a
+  warning. Results can change.
+- I fixed the probabilities and labels of
+  [`predict_GMM()`](https://mlampros.github.io/ClusterR/reference/predict_GMM.md)
+  and of the [`predict()`](https://rdrr.io/r/stats/predict.html) method
+  for `GMMCluster` objects. Results can change:
+  - a small constant was added to the densities, so the probabilities
+    were too similar for data with many columns, and points far from all
+    components always received the label 1. Probabilities and labels now
+    follow from the weights and the returned log-likelihoods
+  - models with many columns and small (or large) variances no longer
+    stop with an error about the determinant, or return infinite
+    log-likelihoods
+  - covariances that are not positive definite, and negative weights,
+    are now an error
+- The
+  [`predict_GMM()`](https://mlampros.github.io/ClusterR/reference/predict_GMM.md)
+  function is faster for diagonal covariance matrices.
+- I fixed the k-medoids functions
+  [`Cluster_Medoids()`](https://mlampros.github.io/ClusterR/reference/Cluster_Medoids.md),
+  [`Clara_Medoids()`](https://mlampros.github.io/ClusterR/reference/Clara_Medoids.md)
+  and
+  [`Optimal_Clusters_Medoids()`](https://mlampros.github.io/ClusterR/reference/Optimal_Clusters_Medoids.md).
+  Results can change:
+  - square data with a diagonal that is not 0 was used as a
+    dissimilarity matrix. In
+    [`Clara_Medoids()`](https://mlampros.github.io/ClusterR/reference/Clara_Medoids.md)
+    this also happened if a sample had as many rows as the data has
+    columns. The distances between the rows are now calculated
+  - data that is not square no longer ends the R session if its diagonal
+    sums to 0
+  - with more than one thread the clusters could differ from run to run,
+    and some rows could get a wrong label. Every number of threads now
+    gives the result of one thread
+- I fixed the silhouette statistics for a single cluster and for
+  clusters with one member. Results can change:
+  - [`silhouette_of_clusters()`](https://mlampros.github.io/ClusterR/reference/silhouette_of_clusters.md)
+    with a single cluster, and the k-medoids functions with identical
+    rows, no longer end the R session. The silhouette widths are 0, and
+    the neighbor cluster and the outer-cluster dissimilarity of the
+    k-medoids functions are `NA`
+  - the intra-cluster dissimilarity of the only member of a cluster is 0
+    instead of `NaN`, so
+    [`Optimal_Clusters_Medoids()`](https://mlampros.github.io/ClusterR/reference/Optimal_Clusters_Medoids.md)
+    returns and plots the average dissimilarity for these clusterings
+    too
+- I fixed the [`predict()`](https://rdrr.io/r/stats/predict.html) and
+  [`print()`](https://rdrr.io/r/base/print.html) methods for the results
+  of
+  [`Cluster_Medoids()`](https://mlampros.github.io/ClusterR/reference/Cluster_Medoids.md)
+  and
+  [`Clara_Medoids()`](https://mlampros.github.io/ClusterR/reference/Clara_Medoids.md).
+  Results can change:
+  - [`predict()`](https://rdrr.io/r/stats/predict.html) uses the
+    covariance of the training data for the `mahalanobis` distance.
+    Before, it used the covariance of the new data, so the label of a
+    row depended on the other rows, and a single row ended the R
+    session.
+    [`predict_Medoids()`](https://mlampros.github.io/ClusterR/reference/predict_Medoids.md)
+    still uses the covariance of the new data and gives an error for a
+    single row
+  - if the covariance is singular and some `mahalanobis` distances of a
+    row can not be calculated,
+    [`predict()`](https://rdrr.io/r/stats/predict.html) and
+    [`predict_Medoids()`](https://mlampros.github.io/ClusterR/reference/predict_Medoids.md)
+    use the other distances of the row, as the fit does, and give a
+    warning. A row without any distance is an error
+  - [`predict()`](https://rdrr.io/r/stats/predict.html) uses the
+    `minkowski_p` of the fit. Before, it always used 1 unless the value
+    was given again
+  - the `medoids` of
+    [`Cluster_Medoids()`](https://mlampros.github.io/ClusterR/reference/Cluster_Medoids.md)
+    are a matrix also for one cluster or one column, so these results
+    can be used for predictions. A result of a dissimilarity matrix has
+    only the medoid indices, and
+    [`predict()`](https://rdrr.io/r/stats/predict.html) now explains
+    this in the error
+  - the `clustering_stats` of
+    [`Clara_Medoids()`](https://mlampros.github.io/ClusterR/reference/Clara_Medoids.md)
+    number the clusters from 1, as the labels do. Before, they started
+    from 2
+  - results with one cluster and the output of
+    [`predict_Medoids()`](https://mlampros.github.io/ClusterR/reference/predict_Medoids.md)
+    can be printed
+  - the fitted objects include the new elements `minkowski_p` and
+    `inv_cov`
+- I fixed the starting centroids of
+  [`KMeans_rcpp()`](https://mlampros.github.io/ClusterR/reference/KMeans_rcpp.md),
+  [`MiniBatchKmeans()`](https://mlampros.github.io/ClusterR/reference/MiniBatchKmeans.md)
+  and
+  [`Optimal_Clusters_KMeans()`](https://mlampros.github.io/ClusterR/reference/Optimal_Clusters_KMeans.md).
+  Results can change:
+  - the `kmeans++` initializer did not use the first random row as a
+    centroid and avoided the rows close to it, so it often missed well
+    separated groups. If the data has fewer distinct rows than clusters,
+    every starting centroid is now a row of the data. Before, it could
+    be a row of zeros
+  - the `quantile_init` initializer cut the distances to whole numbers,
+    and differences of opposite sign canceled out. Data between 0 and 1,
+    or rows with the same sum, gave duplicated centroids or an error
+- A cluster of
+  [`KMeans_rcpp()`](https://mlampros.github.io/ClusterR/reference/KMeans_rcpp.md)
+  without observations now keeps its previous centroid. Before, the
+  centroid was `NaN`, the algorithm always ran for `max_iters`
+  iterations and fuzzy predictions were `NaN`.
+- The [`predict()`](https://rdrr.io/r/stats/predict.html) method for the
+  results of
+  [`KMeans_rcpp()`](https://mlampros.github.io/ClusterR/reference/KMeans_rcpp.md)
+  works if centroids are equal, for example with more clusters than
+  distinct rows.
+  [`predict_KMeans()`](https://mlampros.github.io/ClusterR/reference/predict_KMeans.md)
+  gives a warning for duplicated centroids instead of an error. The
+  first of equal centroids receives the observations.
+- I fixed two errors in the iterations of
+  [`MiniBatchKmeans()`](https://mlampros.github.io/ClusterR/reference/MiniBatchKmeans.md).
+  Results can change:
+  - the number of observations per centroid is now kept over all
+    batches, as in the referenced paper. Before, it started from 0 in
+    every batch, so each centroid was only the mean of its observations
+    in the last batch. A poor start (for example
+    `initializer = "random"`) is now corrected more slowly, and a higher
+    `num_init` helps
+  - `tol` is now compared with the change of the centroids in the last
+    iteration. Before, it was compared with the distance from the
+    starting centroids, so the algorithm did not stop when the centroids
+    no longer changed
+- I fixed the
+  [`external_validation()`](https://mlampros.github.io/ClusterR/reference/external_validation.md)
+  function. Results can change:
+  - the `entropy` is now calculated within the clusters, as the measure
+    is defined. Before, it was calculated within the true classes, so
+    pure clusters could get a high entropy and values above 1 were
+    possible
+  - if both vectors have a single group, or both have only groups with
+    one member, every method returns its best value. Before,
+    `adjusted_rand_index`, `jaccard_index` and `fowlkes_mallows_index`
+    could be `NaN`, and `nvi` was 1 instead of 0. The `entropy` for a
+    single true class is 0 instead of `NaN` or `Inf`
+  - missing values in the labels are now an error. Before, these
+    observations were ignored only in a part of the calculations, so for
+    example `adjusted_rand_index` and `purity` were wrong
+- I fixed the affinity propagation functions
+  [`AP_affinity_propagation()`](https://mlampros.github.io/ClusterR/reference/AP_affinity_propagation.md)
+  and
+  [`AP_preferenceRange()`](https://mlampros.github.io/ClusterR/reference/AP_preferenceRange.md).
+  Results can change:
+  - `netsim`, `dpsim` and `expref` are no longer cut to whole numbers.
+    Before, they were 0 for small similarities and wrong for very large
+    ones. The clusters are the same
+  - similarities of `-Inf` work with the default `nonoise`. Before, the
+    added noise could turn them into `NaN`, and no clusters were found
+  - a list of (i, j, similarity) triplets can be incomplete, as the help
+    page describes. The number of data points is the largest index plus
+    1 (or the length of `p`), and `clusters_vectorized` has one value
+    per data point. The indices start from 0, which is now documented,
+    and other indices give a clear error
+  - the lower limit of
+    [`AP_preferenceRange()`](https://mlampros.github.io/ClusterR/reference/AP_preferenceRange.md)
+    with `method = "bound"` could be too high, because one data point
+    was left out of the calculation. It is also no longer `NaN` if only
+    one data point has no similarities to the others
+- The
+  [`Optimal_Clusters_GMM()`](https://mlampros.github.io/ClusterR/reference/Optimal_Clusters_GMM.md)
+  function now uses the `var_floor` parameter. Before, it always used
+  the default value `1e-10`. Results can change if `var_floor` is not
+  the default.
+- The functions
+  [`Optimal_Clusters_GMM()`](https://mlampros.github.io/ClusterR/reference/Optimal_Clusters_GMM.md),
+  [`Optimal_Clusters_Medoids()`](https://mlampros.github.io/ClusterR/reference/Optimal_Clusters_Medoids.md),
+  [`Silhouette_Dissimilarity_Plot()`](https://mlampros.github.io/ClusterR/reference/Silhouette_Dissimilarity_Plot.md)
+  and
+  [`plot_2d()`](https://mlampros.github.io/ClusterR/reference/plot_2d.md)
+  no longer close the open graphics device, so their plots can be added
+  to an open [`pdf()`](https://rdrr.io/r/grDevices/pdf.html) file.
+  [`Silhouette_Dissimilarity_Plot()`](https://mlampros.github.io/ClusterR/reference/Silhouette_Dissimilarity_Plot.md)
+  restores the graphical parameters after plotting.
+
 ## ClusterR 1.3.7
 
 CRAN release: 2026-09-08

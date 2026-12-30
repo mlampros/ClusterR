@@ -24,7 +24,8 @@ Cluster_Medoids(
 
   matrix or data frame. The data parameter can be also a dissimilarity
   matrix, where the main diagonal equals 0.0 and the number of rows
-  equals the number of columns
+  equals the number of columns. Any other matrix, also a square one, is
+  clustered by the distances of its rows
 
 - clusters:
 
@@ -74,7 +75,11 @@ Cluster_Medoids(
 
 a list with the following attributes: medoids, medoid_indices,
 best_dissimilarity, dissimilarity_matrix, clusters, fuzzy_probs (if
-fuzzy = TRUE), silhouette_matrix, clustering_stats
+fuzzy = TRUE), silhouette_matrix, clustering_stats, distance_metric,
+minkowski_p, inv_cov (the inverse covariance of the data if
+distance_metric = "mahalanobis"). The medoids are a matrix with one row
+for each cluster, or the medoid indices if the data is a dissimilarity
+matrix
 
 ## Details
 
@@ -87,6 +92,12 @@ implementation and not an exact one. Furthermore, in comparison to
 k-means clustering, the function 'Cluster_Medoids' is more robust,
 because it minimizes the sum of unsquared dissimilarities. Moreover, it
 doesn't need initial guesses for the cluster centers.
+
+In the 'silhouette_matrix' the intra-cluster dissimilarity and the
+silhouette width of the only member of a cluster are 0. If the result
+has a single cluster although more were requested (for instance if all
+rows are identical), then the silhouette widths are 0, and the neighbor
+cluster and the outer-cluster dissimilarity are NA.
 
 ## References
 

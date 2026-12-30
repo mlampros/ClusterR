@@ -46,6 +46,9 @@ a vector (clusters)
 This function takes the data and the output centroids and returns the
 clusters.
 
+If centroids are equal, the first of them receives the observations. The
+*predict_KMeans* function then gives a warning.
+
 ## Author
 
 Lampros Mouselimis

@@ -27,6 +27,12 @@ second sublist is the 'silhouette matrix' and the third sublist is the
 'global average silhouette' (based on the silhouette values of all
 observations)
 
+## Details
+
+The silhouette width is 0 for the only member of a cluster, and for all
+observations if there is a single cluster. The intra-cluster
+dissimilarity of the only member of a cluster is 0.
+
 ## Author
 
 Lampros Mouselimis

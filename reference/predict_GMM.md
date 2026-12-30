@@ -55,7 +55,9 @@ This function takes the centroids, covariance matrix and weights from a
 trained model and returns the log-likelihoods, cluster probabilities and
 cluster labels for new data. The function handles both diagonal
 covariance matrices (2D matrix) and full covariance matrices (3D
-array/cube).
+array/cube). The cluster probabilities of a row are proportional to
+*weight \* exp(log-likelihood)* and the cluster label is the component
+with the highest probability.
 
 ## Author
 
